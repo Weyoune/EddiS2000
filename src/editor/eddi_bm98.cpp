@@ -16,6 +16,7 @@
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_save_doc.hpp"
+#include "editor/bm98_wav_doc.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/wic_util.hpp"
 
@@ -23,6 +24,7 @@
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "winmm.lib")
 
 namespace fs = std::filesystem;
 
@@ -35,6 +37,7 @@ enum {
     P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
+    W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
     IDM_SAVE = 4100, IDM_EXIT,
 };
 
@@ -92,6 +95,10 @@ struct State {
     std::unique_ptr<Bm98SaveDoc> sv;
     HWND v_open{}, v_path{}, v_info{}, v_mgr{}, v_cash{}, v_limit{}, v_day{}, v_apply{}, v_pool{}, v_list{}, v_name{}, v_nameapply{}, v_l[5]{};
     long v_sel = -1;
+    // sounds page (WAV files)
+    std::unique_ptr<Bm98WavDoc> wav;
+    HWND w_folder{}, w_list{}, w_play{}, w_stop{}, w_export{}, w_replace{}, w_info{};
+    long w_sel = -1;
 };
 State S;
 
@@ -479,6 +486,54 @@ std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext
     return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(file) : std::wstring();
 }
 
+// ---- sounds page (WAV files) ---------------------------------------------------------------------------------
+
+size_t wav_folder() { return size_t(std::max<LRESULT>(0, SendMessageW(S.w_folder, CB_GETCURSEL, 0, 0))); }
+
+void wav_enable() {
+    bool on = S.wav && S.w_sel >= 0 && size_t(S.w_sel) < S.wav->count();
+    for (HWND h : {S.w_play, S.w_export, S.w_replace}) EnableWindow(h, on);
+}
+
+void wav_rebuild() {
+    PlaySoundW(nullptr, nullptr, 0);
+    S.w_sel = -1;
+    S.wav = std::make_unique<Bm98WavDoc>(S.folder);
+    S.wav->load(wav_folder());
+    ListView_SetItemCountEx(S.w_list, int(S.wav->count()), 0);
+    InvalidateRect(S.w_list, nullptr, TRUE);
+    SetWindowTextW(S.w_info, widen(S.wav->status()).c_str());
+    wav_enable();
+}
+
+void wav_command(int id) {
+    if (!S.wav) return;
+    if (id == W_STOP) {
+        PlaySoundW(nullptr, nullptr, 0);
+        return;
+    }
+    if (S.w_sel < 0 || size_t(S.w_sel) >= S.wav->count()) return;
+    const WavInfo& w = S.wav->at(size_t(S.w_sel));
+    if (id == W_PLAY) {
+        if (!PlaySoundW(w.path.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)) set_status("Die Datei lässt sich nicht abspielen");
+    } else if (id == W_EXPORT) {
+        std::wstring p = file_dialog(true, L"WAV-Datei (*.wav)\0*.wav\0", L"wav", w.path.filename().wstring());
+        if (!p.empty()) {
+            std::error_code ec;
+            fs::copy_file(w.path, p, fs::copy_options::overwrite_existing, ec);
+            set_status(ec ? "Kopieren fehlgeschlagen" : "Datei gespeichert");
+        }
+    } else if (id == W_REPLACE) {
+        std::wstring p = file_dialog(false, L"WAV-Datei (*.wav)\0*.wav\0", L"wav", L"");
+        if (!p.empty()) {
+            PlaySoundW(nullptr, nullptr, 0);  // the player may still hold the file
+            bool ok = S.wav->replace(size_t(S.w_sel), fs::path(p));
+            set_status(S.wav->status() + (ok ? " (sofort geschrieben, Sicherung: .bak)" : ""));
+            ListView_RedrawItems(S.w_list, int(S.w_sel), int(S.w_sel));
+        }
+    }
+}
+
 // ---- layout and commands -------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -490,6 +545,7 @@ void show_page(int page) {
     texts_show(page == 2);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
+    vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
 }
 
 void layout() {
@@ -520,6 +576,14 @@ void layout() {
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
+    } else if (page == 5) {
+        MoveWindow(S.w_folder, 4, top, 200, 200, TRUE);
+        MoveWindow(S.w_play, 216, top - 1, 110, 26, TRUE);
+        MoveWindow(S.w_stop, 330, top - 1, 90, 26, TRUE);
+        MoveWindow(S.w_export, 432, top - 1, 150, 26, TRUE);
+        MoveWindow(S.w_replace, 586, top - 1, 190, 26, TRUE);
+        MoveWindow(S.w_info, 4, top + 30, W - 8, 20, TRUE);
+        MoveWindow(S.w_list, 4, top + 54, W - 8, std::max(100, ah - 54), TRUE);
     } else if (page == 4) {
         MoveWindow(S.v_open, 4, top, 170, 26, TRUE);
         MoveWindow(S.v_path, 184, top + 4, W - 192, 20, TRUE);
@@ -604,6 +668,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
+        else if (id >= W_PLAY && id <= W_REPLACE) wav_command(id);
         else if (id == V_OPEN) sv_open();
         else if (id == V_APPLY) sv_apply_values();
         else if (id == V_NAMEAPPLY) sv_apply_name();
@@ -661,6 +727,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
             int page = TabCtrl_GetCurSel(S.tab);
             if (page == 0) rebuild_names();
             if (page == 1) rebuild_players();
+            if (page == 5) wav_rebuild();
             return 0;
         }
         if (nm->code == LVN_GETDISPINFOW) {
@@ -684,6 +751,13 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     t = c == 0 ? std::to_wstring(r) : widen(S.sv->name(pool, r));
+                } else if (nm->hwndFrom == S.w_list && S.wav && r < S.wav->count()) {
+                    const WavInfo& w = S.wav->at(r);
+                    if (c == 0) t = w.path.filename().wstring() + (S.wav->changed(r) ? L" *" : L"");
+                    else if (c == 1) t = std::to_wstring((w.bytes + 1023) / 1024) + L" KB";
+                    else if (!w.valid) t = L"unlesbar";
+                    else if (c == 2) t = std::to_wstring(w.rate) + L" Hz, " + std::to_wstring(w.bits) + L" Bit, " + (w.channels == 1 ? L"mono" : L"stereo") + (w.format == 1 ? L"" : L", nicht PCM");
+                    else { wchar_t b[32]; swprintf_s(b, L"%.2f s", w.seconds); t = b; }
                 } else if (nm->hwndFrom == S.g_list && S.gfx_ok && r < S.gfx->count()) {
                     if (c == 0) t = std::to_wstring(r) + (S.gfx->changed(r) ? L" *" : L"");
                     else t = std::to_wstring(S.gfx->width(r)) + L" x " + std::to_wstring(S.gfx->height(r));
@@ -706,6 +780,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     SetWindowTextW(S.v_name, widen(S.sv->name(pool, size_t(S.v_sel))).c_str());
                     sv_enable(true);
+                } else if (nm->hwndFrom == S.w_list) {
+                    S.w_sel = lv->iItem;
+                    wav_enable();
                 } else if (nm->hwndFrom == S.p_list) {
                     S.p_sel = lv->iItem;
                     fill_player_edit();
@@ -781,7 +858,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand"}) {
+    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -807,7 +884,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     SendMessageW(S.p_filter, CB_ADDSTRING, 0, LPARAM(L"Alle Spieler"));
     SendMessageW(S.p_filter, CB_ADDSTRING, 0, LPARAM(L"Ohne Verein"));
     if (S.db_ok)
-        for (size_t c = 0; c < 138; ++c) SendMessageW(S.p_filter, CB_ADDSTRING, 0, LPARAM(widen(S.db->name(0, c)).c_str()));
+        for (size_t c = 0; c < 138; ++c) SendMessageW(S.p_filter, CB_ADDSTRING, 0, LPARAM(widen(leagues(false)[size_t(league_of(c, false))].name + " – " + S.db->name(0, c)).c_str()));
     SendMessageW(S.p_filter, CB_SETCURSEL, 0, 0);
     S.p_list = make_list(P_LIST, {{L"Nr", 60}, {L"Name", 240}, {L"Position", 100}, {L"Verein", 300}});
     S.p_labels[0] = make(L"STATIC", L"Name", SS_LEFT, P_LABEL1);
@@ -871,6 +948,17 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.v_nameapply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, V_NAMEAPPLY);
     sv_refresh_info();
     sv_enable(false);
+    // sounds
+    S.w_folder = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, W_FOLDER);
+    for (const wchar_t* t : {L"SOUNDS (Effekte)", L"KOMMENT (Kommentator)", L"CDSOUND (Stimmung)"}) SendMessageW(S.w_folder, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.w_folder, CB_SETCURSEL, 0, 0);
+    S.w_list = make_list(W_LIST, {{L"Datei", 160}, {L"Größe", 90}, {L"Format", 220}, {L"Dauer", 80}});
+    S.w_play = make(L"BUTTON", L"Abspielen", BS_PUSHBUTTON | WS_TABSTOP, W_PLAY);
+    S.w_stop = make(L"BUTTON", L"Stopp", BS_PUSHBUTTON | WS_TABSTOP, W_STOP);
+    S.w_export = make(L"BUTTON", L"Als WAV speichern…", BS_PUSHBUTTON | WS_TABSTOP, W_EXPORT);
+    S.w_replace = make(L"BUTTON", L"Durch WAV ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, W_REPLACE);
+    S.w_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, W_INFO);
+    wav_enable();
     if (S.gfx_ok) ListView_SetItemCountEx(S.g_list, int(S.gfx->count()), 0);
     refresh_gfx();
     rebuild_names();

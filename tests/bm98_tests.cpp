@@ -6,6 +6,7 @@
 
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
+#include "editor/bm98_wav_doc.hpp"
 #include "editor/bmh_text_doc.hpp"
 
 namespace fs = std::filesystem;
@@ -130,6 +131,26 @@ int main(int argc, char** argv) {
         size_t diff_bytes = 0;
         for (size_t i = 0; i < before.size(); ++i) diff_bytes += before[i] != after[i];
         CHECK(diff_bytes > 0 && diff_bytes <= size_t(g.width(idx)) * size_t(g.height(idx)) * 2 + size_t(g.width(5)) * size_t(g.height(5)) * 2);
+    }
+    // WAV sounds: scan, header info, replace with .bak
+    if (fs::is_directory(fs::path(argv[1]) / "SOUNDS")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_wav";
+        fs::remove_all(w);
+        fs::create_directories(w / "SOUNDS");
+        size_t n = 0;
+        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "SOUNDS"))
+            if (e.is_regular_file() && n < 3) {
+                fs::copy_file(e.path(), w / "SOUNDS" / e.path().filename());
+                ++n;
+            }
+        eddi::Bm98WavDoc wd(w);
+        CHECK(wd.load(0) && wd.count() == n && n > 1);
+        for (size_t i = 0; i < wd.count(); ++i) CHECK(wd.at(i).valid && wd.at(i).format == 1 && wd.at(i).seconds > 0);
+        auto first = em::read_file(wd.at(0).path);
+        CHECK(wd.replace(0, wd.at(wd.count() - 1).path) && wd.changed(0) && em::read_file(wd.at(0).path.string() + ".bak") == first);
+        CHECK(!wd.replace(0, tmp / "DATEN" / "M3D.MAN"));  // not a WAVE file
+        fs::remove_all(w);
+        std::printf("   wav: %zu files checked\n", n);
     }
     fs::remove_all(tmp);
     std::printf(failures ? "%d failures\n" : "bm98 tests ok\n", failures);

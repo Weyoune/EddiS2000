@@ -257,7 +257,8 @@ void fill_filter(PlayerPage& p) {
     if (p.src.available()) {
         size_t n = p.src.club_total();
         for (size_t c = 0; c < n; ++c) {
-            std::wstring nm = widen(p.src.club_name(c));
+            std::string ln = eddi::league_name_of(c, g->game.english);
+            std::wstring nm = widen((ln.empty() ? std::string() : ln + " – ") + p.src.club_name(c));  // league prefix keeps the list sortable by eye
             SendMessageW(f, CB_ADDSTRING, 0, LPARAM(nm.c_str()));
             SendMessageW(p.ctl[P_MOVE], CB_ADDSTRING, 0, LPARAM(nm.c_str()));
         }

@@ -254,7 +254,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
   Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.
-- Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).
+- Die Seite „Namen“ und die Club-Filter der Spielerseite nennen die Liga; Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).
 
 ### Spielstand (game.97)
 

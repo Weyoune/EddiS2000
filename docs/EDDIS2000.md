@@ -253,7 +253,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 - `GFX.BIN` ist 51 MB groß. Beim ersten Speichern entsteht eine Sicherungskopie `GFX.BIN.bak` (gleich groß), danach werden nur
   die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
   Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
-- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: Wappen (`WAPPEN\*.ALL`, gepackt), Bilder in `GRAFIK\*.IMG`,
+- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: Bilder in `GRAFIK\*.IMG`,
   Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.

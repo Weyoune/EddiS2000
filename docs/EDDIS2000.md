@@ -60,7 +60,7 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 Alle Fenster (BMH/FLTD, BM97/98, BMP) haben denselben Rahmen wie der Eishockey-Manager-Editor
 (`src/editor/ui_shell.*`):
 
-- **Menü** Datei (Speichern, Beenden, bei BMH „Savegame öffnen…“), Bearbeiten (Rückgängig/Wiederholen, nur wo das
+- **Menü** Datei (Speichern, Beenden, bei BMH „Savegame öffnen…“), Bearbeiten (Rückgängig/Wiederholen, wirkt wie der Knopf, den die
   Seite anbietet, z. B. die Knöpfe „Rückgängig“/„Wiederholen“ der Bildseiten; sonst grau), Ansicht (Vergrößern/Verkleinern
   schaltet das „Zoom“-Auswahlfeld der Seite weiter, nächste/vorherige Seite), Hilfe
   (Anleitung = diese Datei, Info).

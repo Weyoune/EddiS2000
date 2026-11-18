@@ -18,6 +18,7 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 | Savegame | `*.FBM` | Manager: Name, Guthaben, Festgeld, Aktiendepot. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
 | Tabelle | `*.FBM` | Ligatabelle aller 168 Vereine (Punkte, Tore, Siege/Unentschieden/Niederlagen), Filter nach Liga; Punkte = 3 x Siege + Unentschieden gilt in den geprüften Saves, der Editor prüft das nicht |
 | Rohdaten | `*.FBM` | Hex-Ansicht aller 125 Blöcke und Zahlen setzen (1/2/4 Bytes) für Kenner |
+| Schreibtisch | `*.MEN`, Savegame | Editor für die Desktop-Anordnung, siehe unten |
 | Stadien und Schiedsrichter | `M3D.MAN` oder `*.FBM` | Namen |
 | Bilder | `KB/*.VGA`, `W/*.VGA` | Alle 107 Bilder: zeichnen (Stift, Linie, Rechteck, Gefüllt, Füllen, Pipette), Rückgängig/Wiederholen, Zoom 1-8x, PNG speichern, PNG/BMP/GIF/JPG importieren (Farben werden der Palette angepasst) |
 | Palette | `M3PC.COL` | 256 Farben, Werte 0-63 wie die VGA-Karte sie bekommt |
@@ -87,3 +88,28 @@ nur nach einer Änderung des Programms selbst möglich, nicht durch Datenänderu
   die der Editor noch nicht als eigene Seite kennt; es prüft nur, ob der Wert in den Block passt.
 - Das Werkzeug `bmh_save_dump <Datei.FBM> [Liga]` (gebaut mit den Tests) gibt Manager und Tabelle auf der
   Konsole aus.
+
+## Schreibtisch (Desktop-Anordnung)
+
+Das Spiel kennt keine Hilfslinien. Dieser Editor zeigt den Schreibtisch im Original (Hintergrund `KB/129`,
+Symbole `KB/3`, Schubladen als beschriftete Flächen) und bearbeitet die Anordnung aus `M3.MEN`,
+`STANDARD.MEN`, eigenen `*.MEN`-Dateien oder dem Schreibtisch eines Managers im geöffneten Savegame.
+Eine `.MEN`-Datei hat 864 Bytes (54 Einträge zu 16 Bytes); Beschreibung: OpenBMH `docs/formats/M3MEN.md`.
+
+- **Verschieben** mit der Maus (mehrere Elemente: Umschalt- oder Strg-Klick, oder einen Rahmen aufziehen,
+  Strg+A = alle) oder mit den Pfeiltasten (Umschalt = 5 Pixel). Alt hält das Einrasten beim Ziehen aus.
+- **Hilfslinien**: Beim Ziehen rasten Kanten und Mitten an anderen Elementen, an den Bildschirmrändern und an
+  der Bildschirmmitte ein. Die Linie, an der eingerastet wurde, erscheint in Magenta. Die Mittellinien des
+  Bildschirms sind gestrichelt eingezeichnet.
+- **Raster**: aus, 1, 2, 4, 5 (wie im Original), 8 oder 10 Pixel; die Rasterpunkte lassen sich ausblenden.
+- **Ausrichten** (links, rechts, oben, unten, Mitten) und **gleiche Abstände** (waagerecht oder senkrecht, ab
+  drei Elementen), **Links/rechts spiegeln** (Auswahl, ohne Auswahl alle Elemente).
+- **Ebenen**: „Nach vorn“ und „Nach hinten“ ändern die Zeichenreihenfolge; „Auf dem Schreibtisch“ nimmt ein
+  Element aus der Kette oder legt es wieder auf.
+- **Zahlen**: X, Y (und bei Schubladen Breite und Höhe) lassen sich eintippen. Symbole sind immer 32 x 25.
+- Rückgängig/Wiederholen (Strg+Z, Strg+Y), Speichern unter einem neuen Namen im Spielordner.
+- Ein Savegame-Schreibtisch wird beim Speichern in das Savegame geschrieben, das danach wie gewohnt
+  gespeichert wird (Strg+S macht beides). Symbole in Ordnern (Ordner-Nummer im Datensatz) bleiben unverändert und
+  erscheinen in der Liste ohne Schreibtischplatz.
+- Geschlossene Schubladen sind im Spiel kleiner gezeichnet, hier immer in voller Größe. Die Schubladen-Namen
+  sind aus den OpenBMH-Quellen übernommen, unbekannte heißen „Schublade n“.

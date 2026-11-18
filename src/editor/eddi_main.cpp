@@ -22,6 +22,7 @@
 #include "editor/bmh_save_doc.hpp"
 #include "editor/eddi_assets.hpp"
 #include "editor/eddi_savepages.hpp"
+#include "editor/eddi_desktop.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -147,7 +148,7 @@ std::wstring get_text(HWND e) {
     return s;
 }
 
-bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty(); }
+bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty(); }
 
 void update_title() {
     std::wstring t = L"EddiS2000 - " + widen(g->game.name);
@@ -323,6 +324,7 @@ void reload_save_ui() {
         SetWindowTextW(g->sg_file, L"(kein Savegame geöffnet)");
     }
     ui::savepages_reload();
+    ui::desktop_reload();
     fill_manager_edit();
     fill_filter(g->pp[1]);
     rebuild_players(g->pp[1]);
@@ -450,6 +452,7 @@ void show_page_controls(int page) {
     show(g->n_labels, id == "names");
     ui::assets_show(id == "images" ? 0 : id == "palette" ? 1 : id == "sounds" ? 2 : -1);
     ui::savepages_show(id);
+    ui::desktop_show(id == "desktop");
 }
 
 void layout() {
@@ -500,6 +503,8 @@ void layout() {
         MoveWindow(g->n_apply, 380, y - 2, 110, 26, TRUE);
     } else if (pid_ == "images" || pid_ == "palette" || pid_ == "sounds") {
         ui::assets_layout(pid_ == "images" ? ui::AssetPage::Images : pid_ == "palette" ? ui::AssetPage::Palette : ui::AssetPage::Sounds, 4, top, W - 8, H - sh - top - 4);
+    } else if (pid_ == "desktop") {
+        ui::desktop_layout(4, top, W - 8, H - sh - top - 4);
     } else {
         ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4);
     }
@@ -638,6 +643,7 @@ std::wstring dispinfo_text(HWND from, int row, int col) {
 bool save_now() {
     std::string msg;
     bool ok = true;
+    if (ui::desktop_dirty()) ok = ui::desktop_save(msg) && ok;  // before the savegame: a slot is written into it
     if (ui::assets_dirty()) ok = ui::assets_save(msg) && ok;
     if (g->db && g->db->dirty()) {
         auto dup = g->db->duplicate_player_names();
@@ -677,6 +683,7 @@ void revert_all() {
     if (g->save) g->save->revert();
     reload_save_ui();
     ui::assets_revert();
+    ui::desktop_revert();
     update_title();
     set_status("Änderungen verworfen");
 }
@@ -688,6 +695,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         int id = LOWORD(w), code = HIWORD(w);
         if (ui::assets_command(id, code)) return 0;
         if (ui::savepages_command(id, code)) return 0;
+        if (ui::desktop_command(id, code)) return 0;
         if (id == IDM_SAVE) save_now();
         else if (id == IDM_REVERT) revert_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
@@ -719,6 +727,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* nm = reinterpret_cast<NMHDR*>(l);
         { LRESULT res = 0; if (ui::assets_notify(nm, l, res)) return res; }
         { LRESULT res = 0; if (ui::savepages_notify(nm, l, res)) return res; }
+        { LRESULT res = 0; if (ui::desktop_notify(nm, l, res)) return res; }
         if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) { switch_page(); return 0; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
@@ -854,6 +863,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         sp.status = [](const std::string& s) { set_status(s); };
         sp.changed = [] { update_title(); };
         ui::savepages_init(sp);
+        ui::DesktopHost dh;
+        dh.inst = inst;
+        dh.main = g->main;
+        dh.font = g->font;
+        dh.folder = g->game.folder;
+        dh.save = [] { return g->save.get(); };
+        dh.status = [](const std::string& s) { set_status(s); };
+        dh.changed = [] { update_title(); };
+        ui::desktop_init(dh);
     }
     if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};

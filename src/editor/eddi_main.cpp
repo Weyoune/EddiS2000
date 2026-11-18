@@ -1,38 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // EddiS2000 front end (Win32, Common Controls 6). Detects the game folder and shows the pages of
-// the matching game module. BMH: Vereine and Spieler (M3D.MAN). EM: starts the existing em_editor.
+// the matching game module. BMH: Vereine and Spieler (M3D.MAN) and Savegame (.FBM: managers,
+// money, players). EM: starts the existing em_editor.
 #define NOMINMAX
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 #include <uxtheme.h>
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "core/game_module.hpp"
 #include "editor/bmh_db_doc.hpp"
+#include "editor/bmh_save_doc.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "comdlg32.lib")
 
 namespace fs = std::filesystem;
 using eddi::BmhDbDoc;
+using eddi::BmhSaveDoc;
 using eddi::PlayerValues;
 
 namespace {
 
 enum {
-    IDC_TAB = 100, IDC_CLUBS, IDC_PLAYERS, IDC_FILTER, IDC_APPLY_CLUB, IDC_APPLY_PLAYER, IDC_STATUS,
-    IDC_C_NAME, IDC_C_KIT, IDC_C_SS, IDC_C_SL,
-    IDC_P_NAME, IDC_P_POS, IDC_P_NAT, IDC_P_AGE, IDC_P_FO, IDC_P_TE, IDC_P_KO, IDC_P_BONUS, IDC_P_SKILL0 /* +7 */,
-    IDM_SAVE = 200, IDM_OPEN, IDM_EXIT, IDM_REVERT,
+    IDC_TAB = 100, IDC_STATUS, IDC_CLUBS, IDC_APPLY_CLUB, IDC_C_NAME, IDC_C_KIT, IDC_C_SS, IDC_C_SL,
+    IDC_SG_OPEN, IDC_SG_MGR, IDC_SG_MNAME, IDC_SG_BAL, IDC_SG_APPLY,
+    IDM_SAVE = 200, IDM_REVERT, IDM_EXIT, IDM_OPENSAVE,
+    // Player pages: id = kPlayerBase + page * 32 + control
+    kPlayerBase = 1000,
 };
+enum PCtl { P_LIST, P_FILTER, P_NAME, P_POS, P_NAT, P_AGE, P_FO, P_TE, P_KO, P_BONUS, P_SKILL0, P_APPLY = P_SKILL0 + 7 };
 
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
@@ -49,36 +57,64 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
-struct App {
-    HINSTANCE inst{};
-    HWND main{}, tab{}, status{}, clubs{}, players{}, filter{};
-    HWND c_name{}, c_kit{}, c_ss{}, c_sl{}, c_apply{}, c_labels[4]{};
-    HWND p_name{}, p_pos{}, p_nat{}, p_age{}, p_fo{}, p_te{}, p_ko{}, p_bonus{}, p_skill[7]{}, p_apply{};
-    std::vector<HWND> p_labels;
-    HFONT font{};
-    eddi::GameInfo game;
-    std::unique_ptr<BmhDbDoc> doc;
-    std::vector<size_t> shown;  // player ids in the list (after the club filter)
-    int sel_club = -1;
-    long sel_player = -1;
-    bool filling = false;
-    std::wstring cache[4];  // storage for LVN_GETDISPINFO text
-};
-App A;
-
 const wchar_t* kPos[] = {L"Torwart", L"Abwehr", L"Mittelfeld", L"Sturm"};
 const wchar_t* kSkill[] = {L"Teamplay", L"Tempo", L"Schuss", L"Pass", L"Zweikampf", L"Freistoß", L"Ecke"};
 
-void set_status(const std::string& s) { SetWindowTextW(A.status, widen(s).c_str()); }
+struct App;
+App* g = nullptr;
 
-HWND make(const wchar_t* cls, const wchar_t* text, DWORD style, int id, DWORD ex = 0) {
-    HWND h = CreateWindowExW(ex, cls, text, WS_CHILD | style, 0, 0, 10, 10, A.main, HMENU(INT_PTR(id)), A.inst, nullptr);
-    SendMessageW(h, WM_SETFONT, WPARAM(A.font), TRUE);
+// Where a player list gets its data from: the database (M3D.MAN) or a savegame (.FBM).
+struct PlayerSource {
+    std::function<bool()> available;
+    std::function<size_t()> count;
+    std::function<PlayerValues(size_t)> get;
+    std::function<bool(size_t, const PlayerValues&)> set;
+    std::function<int(size_t)> club_of;
+    std::function<std::string(size_t)> club_name;
+    std::function<size_t()> club_total;  // clubs offered in the filter (league clubs)
+    std::function<int(size_t)> strength;
+    std::function<const std::string&()> status;
+};
+
+struct PlayerPage {
+    int page_id = 0;  // number used in the control ids
+    PlayerSource src;
+    HWND ctl[P_APPLY + 1]{};
+    std::vector<HWND> labels;
+    std::vector<size_t> shown;
+    long sel = -1;
+    bool filling = false;
+};
+
+struct App {
+    HINSTANCE inst{};
+    HWND main{}, tab{}, status{};
+    HFONT font{};
+    eddi::GameInfo game;
+    std::unique_ptr<BmhDbDoc> db;
+    std::unique_ptr<BmhSaveDoc> save;
+    // Vereine page
+    HWND clubs{}, c_name{}, c_kit{}, c_ss{}, c_sl{}, c_apply{};
+    std::vector<HWND> c_labels;
+    int sel_club = -1;
+    bool filling_club = false;
+    // Savegame page extras
+    HWND sg_open{}, sg_file{}, sg_mgr{}, sg_name{}, sg_bal{}, sg_apply{};
+    std::vector<HWND> sg_labels;
+    PlayerPage pp[2];  // 0 = database players, 1 = savegame players
+    std::wstring buf;
+};
+
+void set_status(const std::string& s) { SetWindowTextW(g->status, widen(s).c_str()); }
+
+HWND make(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
+    HWND h = CreateWindowExW(0, cls, text, WS_CHILD | style, 0, 0, 10, 10, g->main, HMENU(INT_PTR(id)), g->inst, nullptr);
+    SendMessageW(h, WM_SETFONT, WPARAM(g->font), TRUE);
     return h;
 }
-HWND label(const wchar_t* t) {
-    HWND h = make(L"STATIC", t, SS_LEFT | WS_VISIBLE, 0);
-    A.p_labels.push_back(h);
+HWND label(std::vector<HWND>& v, const wchar_t* t) {
+    HWND h = make(L"STATIC", t, SS_LEFT, 0);
+    v.push_back(h);
     return h;
 }
 int get_int(HWND e, int fallback = 0) {
@@ -97,156 +133,20 @@ std::wstring get_text(HWND e) {
     return s;
 }
 
+bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()); }
+
 void update_title() {
-    std::wstring t = L"EddiS2000 - " + widen(A.game.name);
-    if (A.doc && A.doc->dirty()) t += L" *";
-    SetWindowTextW(A.main, t.c_str());
+    std::wstring t = L"EddiS2000 - " + widen(g->game.name);
+    if (any_dirty()) t += L" *";
+    SetWindowTextW(g->main, t.c_str());
 }
 
-// ---- Vereine ----------------------------------------------------------------------------------
-void fill_club_edit() {
-    A.filling = true;
-    bool ok = A.sel_club >= 0;
-    for (HWND h : {A.c_name, A.c_kit, A.c_ss, A.c_sl, A.c_apply}) EnableWindow(h, ok);
-    if (ok) {
-        size_t i = size_t(A.sel_club);
-        SetWindowTextW(A.c_name, widen(A.doc->club_name(i)).c_str());
-        set_int(A.c_kit, A.doc->club_kit(i));
-        auto [s, l] = A.doc->club_short_range(i);
-        set_int(A.c_ss, s);
-        set_int(A.c_sl, l);
-        EnableWindow(A.c_ss, A.doc->has_short_name(i));
-        EnableWindow(A.c_sl, A.doc->has_short_name(i));
-    }
-    A.filling = false;
+void show(const std::vector<HWND>& v, bool on) {
+    for (HWND h : v) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
 }
 
-void apply_club() {
-    if (A.sel_club < 0) return;
-    size_t i = size_t(A.sel_club);
-    bool ok = A.doc->set_club(i, narrow(get_text(A.c_name)), get_int(A.c_kit), get_int(A.c_ss), std::max(1, get_int(A.c_sl, 1)));
-    set_status(ok ? "Verein übernommen" : A.doc->status());
-    ListView_RedrawItems(A.clubs, int(i), int(i));
-    update_title();
-}
-
-// ---- Spieler ----------------------------------------------------------------------------------
-void rebuild_players() {
-    A.shown.clear();
-    int f = int(SendMessageW(A.filter, CB_GETCURSEL, 0, 0));  // 0 = all, 1 = without club, 2.. = club f-2
-    for (size_t id = 0; id < A.doc->player_count(); ++id) {
-        int c = A.doc->club_of(id);
-        if (f <= 0 || (f == 1 && c < 0) || (f >= 2 && c == f - 2)) A.shown.push_back(id);
-    }
-    ListView_SetItemCountEx(A.players, int(A.shown.size()), LVSICF_NOINVALIDATEALL);
-    ListView_SetItemState(A.players, -1, 0, LVIS_SELECTED);
-    InvalidateRect(A.players, nullptr, TRUE);
-    A.sel_player = -1;
-}
-
-void fill_player_edit() {
-    A.filling = true;
-    bool ok = A.sel_player >= 0 && size_t(A.sel_player) < A.shown.size();
-    for (HWND h : {A.p_name, A.p_pos, A.p_nat, A.p_age, A.p_fo, A.p_te, A.p_ko, A.p_bonus, A.p_apply}) EnableWindow(h, ok);
-    for (HWND h : A.p_skill) EnableWindow(h, ok);
-    if (ok) {
-        PlayerValues v = A.doc->player(A.shown[size_t(A.sel_player)]);
-        SetWindowTextW(A.p_name, widen(v.name).c_str());
-        SendMessageW(A.p_pos, CB_SETCURSEL, size_t(v.position), 0);
-        set_int(A.p_nat, v.nation);
-        set_int(A.p_age, v.age);
-        set_int(A.p_fo, v.form);
-        set_int(A.p_te, v.technique);
-        set_int(A.p_ko, v.condition);
-        set_int(A.p_bonus, v.bonus);
-        for (int s = 0; s < 7; ++s) set_int(A.p_skill[s], v.skills[size_t(s)]);
-    }
-    A.filling = false;
-}
-
-void apply_player() {
-    if (A.sel_player < 0) return;
-    size_t id = A.shown[size_t(A.sel_player)];
-    PlayerValues v;
-    v.name = narrow(get_text(A.p_name));
-    v.position = int(SendMessageW(A.p_pos, CB_GETCURSEL, 0, 0));
-    v.nation = get_int(A.p_nat);
-    v.age = get_int(A.p_age);
-    v.form = get_int(A.p_fo);
-    v.technique = get_int(A.p_te);
-    v.condition = get_int(A.p_ko);
-    v.bonus = get_int(A.p_bonus);
-    for (int s = 0; s < 7; ++s) v.skills[size_t(s)] = get_int(A.p_skill[s]);
-    bool ok = A.doc->set_player(id, v);
-    set_status(ok ? "Spieler übernommen" : A.doc->status());
-    ListView_RedrawItems(A.players, int(A.sel_player), int(A.sel_player));
-    update_title();
-}
-
-// ---- Layout -----------------------------------------------------------------------------------
-void show_page(int page) {
-    for (HWND h : {A.clubs, A.c_name, A.c_kit, A.c_ss, A.c_sl, A.c_apply}) ShowWindow(h, page == 0 ? SW_SHOW : SW_HIDE);
-    for (HWND h : A.p_labels) ShowWindow(h, SW_SHOW);
-    for (HWND h : {A.players, A.filter, A.p_name, A.p_pos, A.p_nat, A.p_age, A.p_fo, A.p_te, A.p_ko, A.p_bonus, A.p_apply}) ShowWindow(h, page == 1 ? SW_SHOW : SW_HIDE);
-    for (HWND h : A.p_skill) ShowWindow(h, page == 1 ? SW_SHOW : SW_HIDE);
-    for (HWND h : A.p_labels) ShowWindow(h, SW_HIDE);
-    // The labels belong to the pages; they are positioned and shown by layout().
-}
-
-void layout() {
-    RECT rc;
-    GetClientRect(A.main, &rc);
-    int W = rc.right, H = rc.bottom;
-    int sh = 22;
-    MoveWindow(A.status, 0, H - sh, W, sh, TRUE);
-    MoveWindow(A.tab, 0, 0, W, 26, TRUE);
-    int page = TabCtrl_GetCurSel(A.tab);
-    int top = 30, editH = 150;
-    int listH = std::max(100, H - sh - top - editH - 8);
-    for (HWND h : A.p_labels) ShowWindow(h, SW_HIDE);
-    int y = top + listH + 8;
-    size_t li = 0;
-    auto place = [&](HWND lab, HWND ctl, int x, int yy, int lw, int cw) {
-        MoveWindow(lab, x, yy + 3, lw, 18, TRUE);
-        ShowWindow(lab, SW_SHOW);
-        MoveWindow(ctl, x + lw, yy, cw, 22, TRUE);
-    };
-    if (page == 0) {
-        MoveWindow(A.clubs, 4, top, W - 8, listH, TRUE);
-        place(A.p_labels[li++], A.c_name, 8, y, 60, 280);
-        place(A.p_labels[li++], A.c_kit, 8, y + 28, 60, 60);
-        place(A.p_labels[li++], A.c_ss, 8 + 150, y + 28, 90, 50);
-        place(A.p_labels[li++], A.c_sl, 8 + 310, y + 28, 70, 50);
-        MoveWindow(A.c_apply, 8, y + 62, 120, 26, TRUE);
-    } else {
-        li = 4;
-        MoveWindow(A.filter, 4, top, 300, 300, TRUE);
-        MoveWindow(A.players, 4, top + 26, W - 8, listH - 26, TRUE);
-        place(A.p_labels[li++], A.p_name, 8, y, 50, 200);
-        place(A.p_labels[li++], A.p_pos, 8 + 270, y, 60, 110);
-        place(A.p_labels[li++], A.p_nat, 8 + 460, y, 70, 40);
-        place(A.p_labels[li++], A.p_age, 8 + 590, y, 45, 40);
-        int y2 = y + 28;
-        place(A.p_labels[li++], A.p_fo, 8, y2, 50, 40);
-        place(A.p_labels[li++], A.p_te, 8 + 110, y2, 70, 40);
-        place(A.p_labels[li++], A.p_ko, 8 + 250, y2, 70, 40);
-        place(A.p_labels[li++], A.p_bonus, 8 + 390, y2, 55, 40);
-        int y3 = y + 56;
-        for (int s = 0; s < 7; ++s) place(A.p_labels[li++], A.p_skill[s], 8 + s * 130, y3, 96, 28);
-        MoveWindow(A.p_apply, 8, y + 90, 120, 26, TRUE);
-    }
-}
-
-void switch_page() {
-    int page = TabCtrl_GetCurSel(A.tab);
-    show_page(page);
-    layout();
-    if (page == 1) rebuild_players();
-}
-
-// ---- Setup ------------------------------------------------------------------------------------
-void make_list(HWND& lv, int id, std::initializer_list<std::pair<const wchar_t*, int>> cols) {
-    lv = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDATA | WS_BORDER | WS_TABSTOP, id);
+HWND make_list(int id, std::initializer_list<std::pair<const wchar_t*, int>> cols) {
+    HWND lv = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDATA | WS_BORDER | WS_TABSTOP, id);
     ListView_SetExtendedListViewStyle(lv, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
     SetWindowTheme(lv, L"Explorer", nullptr);
     int i = 0;
@@ -257,72 +157,351 @@ void make_list(HWND& lv, int id, std::initializer_list<std::pair<const wchar_t*,
         c.cx = w;
         ListView_InsertColumn(lv, i++, &c);
     }
+    return lv;
 }
 
+// ---- Vereine page -------------------------------------------------------------------------------
+void fill_club_edit() {
+    g->filling_club = true;
+    bool ok = g->sel_club >= 0;
+    for (HWND h : {g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}) EnableWindow(h, ok);
+    if (ok) {
+        size_t i = size_t(g->sel_club);
+        SetWindowTextW(g->c_name, widen(g->db->club_name(i)).c_str());
+        set_int(g->c_kit, g->db->club_kit(i));
+        auto [s, l] = g->db->club_short_range(i);
+        set_int(g->c_ss, s);
+        set_int(g->c_sl, l);
+        EnableWindow(g->c_ss, g->db->has_short_name(i));
+        EnableWindow(g->c_sl, g->db->has_short_name(i));
+    }
+    g->filling_club = false;
+}
+
+void apply_club() {
+    if (g->sel_club < 0) return;
+    size_t i = size_t(g->sel_club);
+    bool ok = g->db->set_club(i, narrow(get_text(g->c_name)), get_int(g->c_kit), get_int(g->c_ss), std::max(1, get_int(g->c_sl, 1)));
+    set_status(ok ? "Verein übernommen" : g->db->status());
+    ListView_RedrawItems(g->clubs, int(i), int(i));
+    update_title();
+}
+
+// ---- Player pages (database and savegame) -----------------------------------------------------
+int pid(PlayerPage& p, int c) { return kPlayerBase + p.page_id * 32 + c; }
+
+void create_player_page(PlayerPage& p) {
+    p.ctl[P_LIST] = make_list(pid(p, P_LIST), {{L"Nr", 50}, {L"Name", 200}, {L"Pos", 90}, {L"Alter", 50}, {L"Nat", 45}, {L"FO", 40}, {L"TE", 40}, {L"KO", 40}, {L"STÄ", 45}, {L"Verein", 240}});
+    p.ctl[P_FILTER] = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, pid(p, P_FILTER));
+    p.ctl[P_NAME] = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, pid(p, P_NAME));
+    p.ctl[P_POS] = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, pid(p, P_POS));
+    for (auto s : kPos) SendMessageW(p.ctl[P_POS], CB_ADDSTRING, 0, LPARAM(s));
+    for (int c : {P_NAT, P_AGE, P_FO, P_TE, P_KO, P_BONUS}) p.ctl[c] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, pid(p, c));
+    for (int s = 0; s < 7; ++s) p.ctl[P_SKILL0 + s] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, pid(p, P_SKILL0 + s));
+    p.ctl[P_APPLY] = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, pid(p, P_APPLY));
+    for (auto t : {L"Name", L"Position", L"Nation", L"Alter", L"Form", L"Technik", L"Kondition", L"Bonus"}) label(p.labels, t);
+    for (auto s : kSkill) label(p.labels, s);
+    SendMessageW(p.ctl[P_FILTER], CB_ADDSTRING, 0, LPARAM(L"Alle Spieler"));
+    SendMessageW(p.ctl[P_FILTER], CB_ADDSTRING, 0, LPARAM(L"Ohne Verein"));
+    SendMessageW(p.ctl[P_FILTER], CB_SETCURSEL, 0, 0);
+}
+
+void fill_filter(PlayerPage& p) {
+    HWND f = p.ctl[P_FILTER];
+    while (SendMessageW(f, CB_GETCOUNT, 0, 0) > 2) SendMessageW(f, CB_DELETESTRING, 2, 0);
+    if (p.src.available()) {
+        size_t n = p.src.club_total();
+        for (size_t c = 0; c < n; ++c) SendMessageW(f, CB_ADDSTRING, 0, LPARAM(widen(p.src.club_name(c)).c_str()));
+    }
+    SendMessageW(f, CB_SETCURSEL, 0, 0);
+}
+
+void fill_player_edit(PlayerPage& p) {
+    p.filling = true;
+    bool ok = p.sel >= 0 && size_t(p.sel) < p.shown.size();
+    for (int c = P_NAME; c <= P_APPLY; ++c) EnableWindow(p.ctl[c], ok);
+    if (ok) {
+        PlayerValues v = p.src.get(p.shown[size_t(p.sel)]);
+        SetWindowTextW(p.ctl[P_NAME], widen(v.name).c_str());
+        SendMessageW(p.ctl[P_POS], CB_SETCURSEL, size_t(v.position), 0);
+        set_int(p.ctl[P_NAT], v.nation);
+        set_int(p.ctl[P_AGE], v.age);
+        set_int(p.ctl[P_FO], v.form);
+        set_int(p.ctl[P_TE], v.technique);
+        set_int(p.ctl[P_KO], v.condition);
+        set_int(p.ctl[P_BONUS], v.bonus);
+        for (int s = 0; s < 7; ++s) set_int(p.ctl[P_SKILL0 + s], v.skills[size_t(s)]);
+    }
+    p.filling = false;
+}
+
+void rebuild_players(PlayerPage& p) {
+    p.shown.clear();
+    p.sel = -1;
+    if (p.src.available()) {
+        int f = int(SendMessageW(p.ctl[P_FILTER], CB_GETCURSEL, 0, 0));  // 0 all, 1 without club, 2.. club f-2
+        for (size_t id = 0; id < p.src.count(); ++id) {
+            int c = p.src.club_of(id);
+            if (f <= 0 || (f == 1 && c < 0) || (f >= 2 && c == f - 2)) p.shown.push_back(id);
+        }
+    }
+    ListView_SetItemCountEx(p.ctl[P_LIST], int(p.shown.size()), 0);
+    InvalidateRect(p.ctl[P_LIST], nullptr, TRUE);
+    fill_player_edit(p);
+}
+
+void apply_player(PlayerPage& p) {
+    if (p.sel < 0) return;
+    size_t id = p.shown[size_t(p.sel)];
+    PlayerValues v;
+    v.name = narrow(get_text(p.ctl[P_NAME]));
+    v.position = int(SendMessageW(p.ctl[P_POS], CB_GETCURSEL, 0, 0));
+    v.nation = get_int(p.ctl[P_NAT]);
+    v.age = get_int(p.ctl[P_AGE]);
+    v.form = get_int(p.ctl[P_FO]);
+    v.technique = get_int(p.ctl[P_TE]);
+    v.condition = get_int(p.ctl[P_KO]);
+    v.bonus = get_int(p.ctl[P_BONUS]);
+    for (int s = 0; s < 7; ++s) v.skills[size_t(s)] = get_int(p.ctl[P_SKILL0 + s]);
+    bool ok = p.src.set(id, v);
+    set_status(ok ? "Spieler übernommen" : p.src.status());
+    ListView_RedrawItems(p.ctl[P_LIST], int(p.sel), int(p.sel));
+    update_title();
+}
+
+// ---- Savegame manager row -----------------------------------------------------------------------
+void fill_manager_edit() {
+    bool ok = g->save != nullptr;
+    for (HWND h : {g->sg_mgr, g->sg_name, g->sg_bal, g->sg_apply}) EnableWindow(h, ok);
+    if (!ok) return;
+    int slot = int(SendMessageW(g->sg_mgr, CB_GETCURSEL, 0, 0));
+    if (slot < 0) return;
+    SetWindowTextW(g->sg_name, widen(g->save->manager_name(slot)).c_str());
+    set_int(g->sg_bal, g->save->balance(slot));
+}
+
+void reload_save_ui() {
+    SendMessageW(g->sg_mgr, CB_RESETCONTENT, 0, 0);
+    if (g->save) {
+        for (int i = 0; i < g->save->manager_count(); ++i) {
+            std::string label = std::to_string(i + 1) + ": " + g->save->manager_name(i);
+            int club = g->save->manager_club(i);
+            if (club >= 0) label += " (" + g->save->club_name(size_t(club)) + ")";
+            SendMessageW(g->sg_mgr, CB_ADDSTRING, 0, LPARAM(widen(label).c_str()));
+        }
+        SendMessageW(g->sg_mgr, CB_SETCURSEL, 0, 0);
+        SetWindowTextW(g->sg_file, g->save->file().filename().c_str());
+    } else {
+        SetWindowTextW(g->sg_file, L"(kein Savegame geöffnet)");
+    }
+    fill_manager_edit();
+    fill_filter(g->pp[1]);
+    rebuild_players(g->pp[1]);
+}
+
+bool confirm_discard();
+
+void open_save(const fs::path& path) {
+    auto doc = std::make_unique<BmhSaveDoc>(path);
+    if (!doc->load()) {
+        MessageBoxW(g->main, widen(doc->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
+        return;
+    }
+    g->save = std::move(doc);
+    reload_save_ui();
+    set_status(g->save->status());
+    update_title();
+}
+
+void choose_save() {
+    if (g->save && g->save->dirty() && !confirm_discard()) return;
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW o{sizeof o};
+    o.hwndOwner = g->main;
+    o.lpstrFilter = L"BMH-Savegames (*.FBM)\0*.FBM\0Alle Dateien\0*.*\0";
+    o.lpstrFile = file;
+    o.nMaxFile = MAX_PATH;
+    std::wstring dir = g->game.folder.wstring();
+    o.lpstrInitialDir = dir.c_str();
+    o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&o)) open_save(file);
+}
+
+void apply_manager() {
+    if (!g->save) return;
+    int slot = int(SendMessageW(g->sg_mgr, CB_GETCURSEL, 0, 0));
+    if (slot < 0) return;
+    bool ok = g->save->set_manager_name(slot, narrow(get_text(g->sg_name))) && g->save->set_balance(slot, get_int(g->sg_bal));
+    set_status(ok ? "Manager übernommen" : g->save->status());
+    update_title();
+}
+
+// ---- Layout -------------------------------------------------------------------------------------
+void place_player_page(PlayerPage& p, int W, int H, int top) {
+    int sh = 22, editH = 150;
+    int listH = std::max(100, H - sh - top - editH - 8);
+    int y = top + listH + 8;
+    MoveWindow(p.ctl[P_FILTER], 4, top, 300, 300, TRUE);
+    MoveWindow(p.ctl[P_LIST], 4, top + 26, W - 8, listH - 26, TRUE);
+    size_t li = 0;
+    auto put = [&](HWND ctl, int x, int yy, int lw, int cw) {
+        MoveWindow(p.labels[li], x, yy + 3, lw, 18, TRUE);
+        li++;
+        MoveWindow(ctl, x + lw, yy, cw, 22, TRUE);
+    };
+    put(p.ctl[P_NAME], 8, y, 50, 200);
+    put(p.ctl[P_POS], 8 + 270, y, 60, 110);
+    put(p.ctl[P_NAT], 8 + 460, y, 70, 40);
+    put(p.ctl[P_AGE], 8 + 590, y, 45, 40);
+    int y2 = y + 28;
+    put(p.ctl[P_FO], 8, y2, 50, 40);
+    put(p.ctl[P_TE], 8 + 110, y2, 70, 40);
+    put(p.ctl[P_KO], 8 + 250, y2, 70, 40);
+    put(p.ctl[P_BONUS], 8 + 390, y2, 55, 40);
+    int y3 = y + 56;
+    for (int s = 0; s < 7; ++s) put(p.ctl[P_SKILL0 + s], 8 + s * 130, y3, 96, 28);
+    MoveWindow(p.ctl[P_APPLY], 8, y + 90, 120, 26, TRUE);
+}
+
+void show_page_controls(int page) {
+    show({g->clubs, g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}, page == 0);
+    show(g->c_labels, page == 0);
+    for (int i = 0; i < 2; ++i) {
+        PlayerPage& p = g->pp[i];
+        bool on = page == 1 + i;
+        for (HWND h : p.ctl) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
+        show(p.labels, on);
+    }
+    show({g->sg_open, g->sg_file, g->sg_mgr, g->sg_name, g->sg_bal, g->sg_apply}, page == 2);
+    show(g->sg_labels, page == 2);
+}
+
+void layout() {
+    RECT rc;
+    GetClientRect(g->main, &rc);
+    int W = rc.right, H = rc.bottom, sh = 22, top = 30;
+    MoveWindow(g->status, 0, H - sh, W, sh, TRUE);
+    MoveWindow(g->tab, 0, 0, W, 26, TRUE);
+    int page = TabCtrl_GetCurSel(g->tab);
+    show_page_controls(page);
+    if (page == 0) {
+        int editH = 100, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
+        MoveWindow(g->clubs, 4, top, W - 8, listH, TRUE);
+        auto put = [&](size_t li, HWND ctl, int x, int yy, int lw, int cw) {
+            MoveWindow(g->c_labels[li], x, yy + 3, lw, 18, TRUE);
+            MoveWindow(ctl, x + lw, yy, cw, 22, TRUE);
+        };
+        put(0, g->c_name, 8, y, 60, 280);
+        put(1, g->c_kit, 8, y + 28, 60, 60);
+        put(2, g->c_ss, 8 + 150, y + 28, 90, 50);
+        put(3, g->c_sl, 8 + 310, y + 28, 70, 50);
+        MoveWindow(g->c_apply, 8, y + 62, 120, 26, TRUE);
+    } else if (page == 1) {
+        place_player_page(g->pp[0], W, H, top);
+    } else if (page == 2) {
+        MoveWindow(g->sg_open, 8, top, 170, 26, TRUE);
+        MoveWindow(g->sg_file, 190, top + 4, W - 200, 20, TRUE);
+        int y = top + 34;
+        MoveWindow(g->sg_mgr, 8, y, 300, 300, TRUE);
+        MoveWindow(g->sg_labels[0], 320, y + 3, 50, 18, TRUE);
+        MoveWindow(g->sg_name, 370, y, 180, 22, TRUE);
+        MoveWindow(g->sg_labels[1], 565, y + 3, 70, 18, TRUE);
+        MoveWindow(g->sg_bal, 635, y, 110, 22, TRUE);
+        MoveWindow(g->sg_apply, 760, y - 2, 110, 26, TRUE);
+        place_player_page(g->pp[1], W, H, top + 68);
+    }
+}
+
+void switch_page() {
+    layout();
+    int page = TabCtrl_GetCurSel(g->tab);
+    if (page == 1) rebuild_players(g->pp[0]);
+}
+
+// ---- Setup --------------------------------------------------------------------------------------
 void create_controls() {
-    A.font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    A.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, A.main, HMENU(INT_PTR(IDC_TAB)), A.inst, nullptr);
-    SendMessageW(A.tab, WM_SETFONT, WPARAM(A.font), TRUE);
+    g->font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    g->tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, g->main, HMENU(INT_PTR(IDC_TAB)), g->inst, nullptr);
+    SendMessageW(g->tab, WM_SETFONT, WPARAM(g->font), TRUE);
     int n = 0;
-    for (auto& p : A.game.pages) {
+    for (auto& p : g->game.pages) {
         std::wstring t = widen(p.title);
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = t.data();
-        TabCtrl_InsertItem(A.tab, n++, &it);
+        TabCtrl_InsertItem(g->tab, n++, &it);
     }
-    A.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, A.main, HMENU(INT_PTR(IDC_STATUS)), A.inst, nullptr);
+    g->status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, g->main, HMENU(INT_PTR(IDC_STATUS)), g->inst, nullptr);
 
-    make_list(A.clubs, IDC_CLUBS, {{L"Nr", 50}, {L"Verein", 280}, {L"Kurzname", 120}, {L"Trikot", 60}, {L"Spieler", 60}});
-    A.c_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_C_NAME);
-    A.c_kit = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_KIT);
-    A.c_ss = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_SS);
-    A.c_sl = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_SL);
-    A.c_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_APPLY_CLUB);
-    // labels 0-3: club page
-    label(L"Name"); label(L"Trikot"); label(L"Kurzname ab"); label(L"Länge");
-    // labels 4..: player page
-    A.p_name = A.p_pos = nullptr;
-    make_list(A.players, IDC_PLAYERS, {{L"Nr", 50}, {L"Name", 200}, {L"Pos", 90}, {L"Alter", 50}, {L"Nat", 45}, {L"FO", 40}, {L"TE", 40}, {L"KO", 40}, {L"STÄ", 45}, {L"Verein", 240}});
-    A.filter = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IDC_FILTER);
-    A.p_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_P_NAME);
-    A.p_pos = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_P_POS);
-    for (auto p : kPos) SendMessageW(A.p_pos, CB_ADDSTRING, 0, LPARAM(p));
-    A.p_nat = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_NAT);
-    A.p_age = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_AGE);
-    A.p_fo = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_FO);
-    A.p_te = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_TE);
-    A.p_ko = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_KO);
-    A.p_bonus = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_BONUS);
-    for (int s = 0; s < 7; ++s) A.p_skill[s] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_P_SKILL0 + s);
-    A.p_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_APPLY_PLAYER);
-    label(L"Name"); label(L"Position"); label(L"Nation"); label(L"Alter");
-    label(L"Form"); label(L"Technik"); label(L"Kondition"); label(L"Bonus");
-    for (auto s : kSkill) label(s);
+    // Vereine
+    g->clubs = make_list(IDC_CLUBS, {{L"Nr", 50}, {L"Verein", 280}, {L"Kurzname", 120}, {L"Trikot", 60}, {L"Spieler", 60}});
+    g->c_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_C_NAME);
+    g->c_kit = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_KIT);
+    g->c_ss = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_SS);
+    g->c_sl = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_SL);
+    g->c_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_APPLY_CLUB);
+    for (auto t : {L"Name", L"Trikot", L"Kurzname ab", L"Länge"}) label(g->c_labels, t);
 
-    SendMessageW(A.filter, CB_ADDSTRING, 0, LPARAM(L"Alle Spieler"));
-    SendMessageW(A.filter, CB_ADDSTRING, 0, LPARAM(L"Ohne Verein"));
-    for (uint32_t c = 0; c < A.doc->database().counts.league_teams; ++c)
-        SendMessageW(A.filter, CB_ADDSTRING, 0, LPARAM(widen(A.doc->club_name(c)).c_str()));
-    SendMessageW(A.filter, CB_SETCURSEL, 0, 0);
-    ListView_SetItemCountEx(A.clubs, int(A.doc->club_count()), 0);
+    // Spieler (database)
+    g->pp[0].page_id = 0;
+    g->pp[0].src = {
+        [] { return g->db != nullptr; },
+        [] { return g->db->player_count(); },
+        [](size_t id) { return g->db->player(id); },
+        [](size_t id, const PlayerValues& v) { return g->db->set_player(id, v); },
+        [](size_t id) { return g->db->club_of(id); },
+        [](size_t c) { return g->db->club_name(c); },
+        [] { return size_t(g->db->database().counts.league_teams); },
+        [](size_t id) { return g->db->strength(id); },
+        []() -> const std::string& { return g->db->status(); },
+    };
+    create_player_page(g->pp[0]);
+
+    // Savegame: file row, manager row, players
+    g->sg_open = make(L"BUTTON", L"Savegame öffnen…", BS_PUSHBUTTON | WS_TABSTOP, IDC_SG_OPEN);
+    g->sg_file = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, 0);
+    g->sg_mgr = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IDC_SG_MGR);
+    g->sg_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SG_MNAME);
+    g->sg_bal = make(L"EDIT", L"", WS_BORDER | WS_TABSTOP, IDC_SG_BAL);
+    g->sg_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_SG_APPLY);
+    for (auto t : {L"Name", L"Guthaben"}) label(g->sg_labels, t);
+    g->pp[1].page_id = 1;
+    g->pp[1].src = {
+        [] { return g->save != nullptr; },
+        [] { return g->save->player_count(); },
+        [](size_t id) { return g->save->player(id); },
+        [](size_t id, const PlayerValues& v) { return g->save->set_player(id, v); },
+        [](size_t id) { return g->save->club_of(id); },
+        [](size_t c) { return g->save->club_name(c); },
+        [] { return size_t(138); },
+        [](size_t id) { return g->save->strength(id); },
+        []() -> const std::string& { return g->save->status(); },
+    };
+    create_player_page(g->pp[1]);
+
+    fill_filter(g->pp[0]);
+    ListView_SetItemCountEx(g->clubs, int(g->db->club_count()), 0);
     fill_club_edit();
-    fill_player_edit();
+    reload_save_ui();
+    fill_player_edit(g->pp[0]);
 }
 
 std::wstring dispinfo_text(HWND from, int row, int col) {
-    if (from == A.clubs) {
+    if (from == g->clubs) {
         size_t i = size_t(row);
         switch (col) {
         case 0: return std::to_wstring(i);
-        case 1: return widen(A.doc->club_name(i));
-        case 2: return widen(A.doc->club_short_name(i));
-        case 3: return std::to_wstring(A.doc->club_kit(i));
-        case 4: return i < A.doc->database().counts.league_teams ? std::to_wstring(A.doc->players_of(int(i)).size()) : L"";
+        case 1: return widen(g->db->club_name(i));
+        case 2: return widen(g->db->club_short_name(i));
+        case 3: return std::to_wstring(g->db->club_kit(i));
+        case 4: return i < g->db->database().counts.league_teams ? std::to_wstring(g->db->players_of(int(i)).size()) : L"";
         }
-    } else if (size_t(row) < A.shown.size()) {
-        size_t id = A.shown[size_t(row)];
-        PlayerValues v = A.doc->player(id);
+        return L"";
+    }
+    for (PlayerPage& p : g->pp) {
+        if (from != p.ctl[P_LIST] || size_t(row) >= p.shown.size()) continue;
+        size_t id = p.shown[size_t(row)];
+        PlayerValues v = p.src.get(id);
         switch (col) {
         case 0: return std::to_wstring(id);
         case 1: return widen(v.name);
@@ -332,10 +511,10 @@ std::wstring dispinfo_text(HWND from, int row, int col) {
         case 5: return std::to_wstring(v.form);
         case 6: return std::to_wstring(v.technique);
         case 7: return std::to_wstring(v.condition);
-        case 8: return std::to_wstring(A.doc->strength(id));
+        case 8: return std::to_wstring(p.src.strength(id));
         case 9: {
-            int c = A.doc->club_of(id);
-            return c < 0 ? L"-" : widen(A.doc->club_name(size_t(c)));
+            int c = p.src.club_of(id);
+            return c < 0 ? L"-" : widen(p.src.club_name(size_t(c)));
         }
         }
     }
@@ -343,40 +522,60 @@ std::wstring dispinfo_text(HWND from, int row, int col) {
 }
 
 bool save_now() {
-    bool ok = A.doc->save();
-    set_status(A.doc->status());
+    std::string msg;
+    bool ok = true;
+    if (g->db && g->db->dirty()) {
+        ok = g->db->save() && ok;
+        msg += g->db->status() + "  ";
+    }
+    if (g->save && g->save->dirty()) {
+        ok = g->save->save() && ok;
+        msg += g->save->status();
+    }
+    set_status(msg.empty() ? "Nichts zu speichern" : msg);
     update_title();
-    if (!ok) MessageBoxW(A.main, widen(A.doc->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
+    if (!ok) MessageBoxW(g->main, widen(msg).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
     return ok;
 }
 
 bool confirm_discard() {
-    if (!A.doc || !A.doc->dirty()) return true;
-    int r = MessageBoxW(A.main, L"Es gibt ungespeicherte Änderungen. Speichern?", L"EddiS2000", MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (!any_dirty()) return true;
+    int r = MessageBoxW(g->main, L"Es gibt ungespeicherte Änderungen. Speichern?", L"EddiS2000", MB_YESNOCANCEL | MB_ICONQUESTION);
     if (r == IDCANCEL) return false;
     if (r == IDYES) return save_now();
     return true;
 }
 
+void revert_all() {
+    if (any_dirty() && MessageBoxW(g->main, L"Änderungen verwerfen?", L"EddiS2000", MB_YESNO) != IDYES) return;
+    g->db->revert();
+    ListView_SetItemCountEx(g->clubs, int(g->db->club_count()), 0);
+    rebuild_players(g->pp[0]);
+    fill_club_edit();
+    if (g->save) g->save->revert();
+    reload_save_ui();
+    update_title();
+    set_status("Änderungen verworfen");
+}
+
 LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
-    case WM_SIZE: if (A.tab) layout(); return 0;
+    case WM_SIZE: if (g && g->tab) layout(); return 0;
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         if (id == IDM_SAVE) save_now();
-        else if (id == IDM_REVERT) {
-            if (A.doc->dirty() && MessageBoxW(h, L"Änderungen verwerfen?", L"EddiS2000", MB_YESNO) != IDYES) return 0;
-            A.doc->revert();
-            ListView_SetItemCountEx(A.clubs, int(A.doc->club_count()), 0);
-            rebuild_players();
-            fill_club_edit();
-            fill_player_edit();
-            set_status(A.doc->status());
-            update_title();
-        } else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
+        else if (id == IDM_REVERT) revert_all();
+        else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
+        else if (id == IDM_OPENSAVE || id == IDC_SG_OPEN) choose_save();
         else if (id == IDC_APPLY_CLUB) apply_club();
-        else if (id == IDC_APPLY_PLAYER) apply_player();
-        else if (id == IDC_FILTER && code == CBN_SELCHANGE) { rebuild_players(); fill_player_edit(); }
+        else if (id == IDC_SG_APPLY) apply_manager();
+        else if (id == IDC_SG_MGR && code == CBN_SELCHANGE) fill_manager_edit();
+        else if (id >= kPlayerBase && id < kPlayerBase + 64) {
+            PlayerPage& p = g->pp[(id - kPlayerBase) / 32];
+            int c = (id - kPlayerBase) % 32;
+            if (c == P_APPLY) apply_player(p);
+            else if (c == P_FILTER && code == CBN_SELCHANGE) rebuild_players(p);
+        }
         return 0;
     }
     case WM_NOTIFY: {
@@ -385,17 +584,17 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
             if (di->item.mask & LVIF_TEXT) {
-                static std::wstring buf;
-                buf = dispinfo_text(nm->hwndFrom, di->item.iItem, di->item.iSubItem);
-                di->item.pszText = buf.data();
+                g->buf = dispinfo_text(nm->hwndFrom, di->item.iItem, di->item.iSubItem);
+                di->item.pszText = g->buf.data();
             }
             return 0;
         }
-        if (nm->code == LVN_ITEMCHANGED && !A.filling) {
+        if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
             if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
-                if (nm->hwndFrom == A.clubs) { A.sel_club = lv->iItem; fill_club_edit(); }
-                else if (nm->hwndFrom == A.players) { A.sel_player = lv->iItem; fill_player_edit(); }
+                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); }
+                for (PlayerPage& p : g->pp)
+                    if (nm->hwndFrom == p.ctl[P_LIST]) { p.sel = lv->iItem; fill_player_edit(p); }
             }
         }
         return 0;
@@ -424,40 +623,43 @@ fs::path pick_folder() {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
-    A.inst = inst;
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
+    static App app;
+    g = &app;
+    g->inst = inst;
     CoInitialize(nullptr);
     INITCOMMONCONTROLSEX icc{sizeof icc, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
 
-    fs::path folder;
-    int argc;
+    fs::path folder, save_arg;
+    int start_page = 0, argc;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; i + 1 < argc; ++i)
-        if (std::wstring(argv[i]) == L"--data") folder = argv[i + 1];
-    int start_page = 0;
-    for (int i = 1; i + 1 < argc; ++i)
-        if (std::wstring(argv[i]) == L"--page") start_page = _wtoi(argv[i + 1]);
+    for (int i = 1; i + 1 < argc; ++i) {
+        std::wstring o = argv[i];
+        if (o == L"--data") folder = argv[i + 1];
+        else if (o == L"--page") start_page = _wtoi(argv[i + 1]);
+        else if (o == L"--save") save_arg = argv[i + 1];
+    }
     LocalFree(argv);
     if (folder.empty()) {
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        A.game = eddi::find_game(fs::path(exe).parent_path());
+        g->game = eddi::find_game(fs::path(exe).parent_path());
     } else {
-        A.game = eddi::find_game(folder);
+        g->game = eddi::find_game(folder);
     }
-    while (A.game.id == eddi::GameId::None) {
+    while (g->game.id == eddi::GameId::None) {
         MessageBoxW(nullptr, L"EddiS2000 braucht den Ordner eines unterstützten Spiels (BMH: BMH.exe und M3D.MAN, Eishockey Manager: EM.EXE und KB).", L"EddiS2000", MB_OK | MB_ICONINFORMATION);
         fs::path p = pick_folder();
         if (p.empty()) return 1;
-        A.game = eddi::find_game(p);
+        g->game = eddi::find_game(p);
     }
-    if (A.game.id == eddi::GameId::EishockeyManager) {
+    if (g->game.id == eddi::GameId::EishockeyManager) {
         // The EM pages still live in em_editor.exe; start it for this folder.
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
         fs::path em = fs::path(exe).parent_path() / "em_editor.exe";
-        std::wstring cmd = L"\"" + em.wstring() + L"\" --data \"" + A.game.folder.wstring() + L"\"";
+        std::wstring cmd = L"\"" + em.wstring() + L"\" --data \"" + g->game.folder.wstring() + L"\"";
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
         if (fs::exists(em) && CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
@@ -469,9 +671,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         return 0;
     }
 
-    A.doc = std::make_unique<BmhDbDoc>(A.game.folder);
-    if (!A.doc->load()) {
-        MessageBoxW(nullptr, widen(A.doc->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
+    g->db = std::make_unique<BmhDbDoc>(g->game.folder);
+    if (!g->db->load()) {
+        MessageBoxW(nullptr, widen(g->db->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -484,26 +686,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     RegisterClassExW(&wc);
 
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
+    AppendMenuW(file, MF_STRING, IDM_OPENSAVE, L"&Savegame öffnen…");
     AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_REVERT, L"Änderungen &verwerfen");
     AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file, MF_STRING, IDM_EXIT, L"&Beenden");
     AppendMenuW(bar, MF_POPUP, UINT_PTR(file), L"&Datei");
 
-    A.main = CreateWindowExW(0, wc.lpszClassName, L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720, nullptr, bar, inst, nullptr);
+    g->main = CreateWindowExW(0, wc.lpszClassName, L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 760, nullptr, bar, inst, nullptr);
     create_controls();
+    if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};
     HACCEL accel = CreateAcceleratorTableW(acc, 1);
-    if (start_page > 0 && start_page < TabCtrl_GetItemCount(A.tab)) TabCtrl_SetCurSel(A.tab, start_page);
+    if (start_page > 0 && start_page < TabCtrl_GetItemCount(g->tab)) TabCtrl_SetCurSel(g->tab, start_page);
     switch_page();
-    set_status(A.doc->status());
+    set_status(g->db->status());
     update_title();
-    ShowWindow(A.main, show);
+    ShowWindow(g->main, show_cmd);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (TranslateAcceleratorW(A.main, accel, &msg)) continue;
-        if (!IsDialogMessageW(A.main, &msg)) {
+        if (TranslateAcceleratorW(g->main, accel, &msg)) continue;
+        if (!IsDialogMessageW(g->main, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

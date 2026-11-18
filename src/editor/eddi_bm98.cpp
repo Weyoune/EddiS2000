@@ -16,6 +16,7 @@
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_save_doc.hpp"
+#include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/wic_util.hpp"
@@ -38,6 +39,7 @@ enum {
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
+    X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
     IDM_SAVE = 4100, IDM_EXIT,
 };
 
@@ -99,12 +101,18 @@ struct State {
     std::unique_ptr<Bm98WavDoc> wav;
     HWND w_folder{}, w_list{}, w_play{}, w_stop{}, w_export{}, w_replace{}, w_info{};
     long w_sel = -1;
+    // manager photos page
+    std::unique_ptr<Bm98PcxDoc> pcx;
+    HWND x_list{}, x_pic{}, x_export{}, x_import{}, x_reset{}, x_info{};
+    long x_sel = -1;
+    std::vector<uint8_t> x_bgra;
+    int xw = 0, xh = 0;
 };
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
 
-bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || texts_dirty(); }
+bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || texts_dirty(); }
 
 void update_title() {
     std::wstring t = std::wstring(L"EddiS2000 - ") + (S.bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98");
@@ -534,6 +542,68 @@ void wav_command(int id) {
     }
 }
 
+// ---- manager photos (MANAGER\*.PCX) -----------------------------------------------------------------------------
+
+constexpr int kPicZoom = 3;
+
+LRESULT CALLBACK pic_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (!S.x_bgra.empty()) {
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = S.xw;
+            bi.bmiHeader.biHeight = -S.xh;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            StretchDIBits(dc, 0, 0, S.xw * kPicZoom, S.xh * kPicZoom, 0, 0, S.xw, S.xh, S.x_bgra.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void pcx_preview() {
+    S.x_bgra.clear();
+    S.xw = S.xh = 0;
+    if (S.pcx && S.x_sel >= 0 && size_t(S.x_sel) < S.pcx->count()) {
+        S.xw = S.pcx->width(size_t(S.x_sel));
+        S.xh = S.pcx->height(size_t(S.x_sel));
+        S.x_bgra = S.pcx->export_bgra(size_t(S.x_sel));
+    }
+    bool on = !S.x_bgra.empty();
+    for (HWND hh : {S.x_export, S.x_import, S.x_reset}) EnableWindow(hh, on);
+    SetWindowTextW(S.x_info, on ? (std::to_wstring(S.xw) + L" x " + std::to_wstring(S.xh) + L" Pixel, 256 Farben" + (S.pcx->changed(size_t(S.x_sel)) ? L" (geändert)" : L"")).c_str() : L"");
+    InvalidateRect(S.x_pic, nullptr, TRUE);
+}
+
+void pcx_command(int id) {
+    if (!S.pcx || S.x_sel < 0 || size_t(S.x_sel) >= S.pcx->count()) return;
+    size_t i = size_t(S.x_sel);
+    if (id == X_EXPORT) {
+        std::wstring p = file_dialog(true, L"PNG-Bild (*.png)\0*.png\0", L"png", widen(S.pcx->name(i)) + L".png");
+        if (!p.empty()) set_status(wic_save_png(p, S.pcx->export_bgra(i), S.pcx->width(i), S.pcx->height(i)) ? "Bild gespeichert" : "Das Bild konnte nicht gespeichert werden");
+    } else if (id == X_IMPORT) {
+        std::wstring p = file_dialog(false, L"Bilder (*.png;*.bmp;*.gif;*.jpg)\0*.png;*.bmp;*.gif;*.jpg;*.jpeg\0", L"png", L"");
+        if (p.empty()) return;
+        std::vector<uint8_t> px;
+        int iw = 0, ih = 0;
+        if (!wic_load_image(p, px, iw, ih)) set_status("Die Bilddatei konnte nicht gelesen werden");
+        else set_status(S.pcx->import_bgra(i, px.data(), iw, ih) ? S.pcx->status() + " (noch nicht gespeichert)" : S.pcx->status());
+    } else if (id == X_RESET) {
+        S.pcx->reset(i);
+    }
+    pcx_preview();
+    ListView_RedrawItems(S.x_list, int(i), int(i));
+    update_title();
+}
+
 // ---- layout and commands -------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -546,6 +616,7 @@ void show_page(int page) {
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
+    vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info}, page == 6);
 }
 
 void layout() {
@@ -576,6 +647,13 @@ void layout() {
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
+    } else if (page == 6) {
+        MoveWindow(S.x_list, 4, top, 200, ah, TRUE);
+        MoveWindow(S.x_export, 214, top, 170, 26, TRUE);
+        MoveWindow(S.x_import, 390, top, 170, 26, TRUE);
+        MoveWindow(S.x_reset, 566, top, 110, 26, TRUE);
+        MoveWindow(S.x_info, 214, top + 32, W - 220, 20, TRUE);
+        MoveWindow(S.x_pic, 214, top + 58, 340, 360, TRUE);
     } else if (page == 5) {
         MoveWindow(S.w_folder, 4, top, 200, 200, TRUE);
         MoveWindow(S.w_play, 216, top - 1, 110, 26, TRUE);
@@ -637,6 +715,10 @@ bool save_all() {
         ok = S.sv->save() && ok;
         msg += S.sv->status() + "  ";
     }
+    if (S.pcx && S.pcx->dirty()) {
+        ok = S.pcx->save() && ok;
+        msg += S.pcx->status() + "  ";
+    }
     if (S.gfx_ok && S.gfx->dirty()) {
         set_status("GFX.BIN wird gespeichert ...");
         ok = S.gfx->save() && ok;
@@ -668,6 +750,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
         else if (id >= W_PLAY && id <= W_REPLACE) wav_command(id);
         else if (id == V_OPEN) sv_open();
@@ -751,6 +834,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     t = c == 0 ? std::to_wstring(r) : widen(S.sv->name(pool, r));
+                } else if (nm->hwndFrom == S.x_list && S.pcx && r < S.pcx->count()) {
+                    t = c == 0 ? widen(S.pcx->name(r)) + (S.pcx->changed(r) ? L" *" : L"") : std::to_wstring(S.pcx->width(r)) + L" x " + std::to_wstring(S.pcx->height(r));
                 } else if (nm->hwndFrom == S.w_list && S.wav && r < S.wav->count()) {
                     const WavInfo& w = S.wav->at(r);
                     if (c == 0) t = w.path.filename().wstring() + (S.wav->changed(r) ? L" *" : L"");
@@ -780,6 +865,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     SetWindowTextW(S.v_name, widen(S.sv->name(pool, size_t(S.v_sel))).c_str());
                     sv_enable(true);
+                } else if (nm->hwndFrom == S.x_list) {
+                    S.x_sel = lv->iItem;
+                    pcx_preview();
                 } else if (nm->hwndFrom == S.w_list) {
                     S.w_sel = lv->iItem;
                     wav_enable();
@@ -842,6 +930,9 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
     wc.lpszClassName = L"EddiBm98Canvas";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = pic_proc;
+    wc.lpszClassName = L"EddiBm98Pic";
+    RegisterClassExW(&wc);
     wc.lpfnWndProc = swatch_proc;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = L"EddiBm98Swatch";
@@ -858,7 +949,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne"}) {
+    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -959,6 +1050,17 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.w_replace = make(L"BUTTON", L"Durch WAV ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, W_REPLACE);
     S.w_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, W_INFO);
     wav_enable();
+    // manager photos
+    S.x_list = make_list(X_LIST, {{L"Datei", 90}, {L"Größe", 90}});
+    S.x_pic = make(L"EddiBm98Pic", L"", WS_BORDER, X_PIC);
+    S.x_export = make(L"BUTTON", L"Als PNG speichern…", BS_PUSHBUTTON | WS_TABSTOP, X_EXPORT);
+    S.x_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, X_IMPORT);
+    S.x_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, X_RESET);
+    S.x_info = make(L"STATIC", L"", SS_LEFT, X_INFO);
+    S.pcx = std::make_unique<Bm98PcxDoc>(folder);
+    S.pcx->load();
+    ListView_SetItemCountEx(S.x_list, int(S.pcx->count()), 0);
+    pcx_preview();
     if (S.gfx_ok) ListView_SetItemCountEx(S.g_list, int(S.gfx->count()), 0);
     refresh_gfx();
     rebuild_names();

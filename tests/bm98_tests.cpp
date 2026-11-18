@@ -6,6 +6,7 @@
 
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
+#include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/bmh_text_doc.hpp"
 
@@ -131,6 +132,36 @@ int main(int argc, char** argv) {
         size_t diff_bytes = 0;
         for (size_t i = 0; i < before.size(); ++i) diff_bytes += before[i] != after[i];
         CHECK(diff_bytes > 0 && diff_bytes <= size_t(g.width(idx)) * size_t(g.height(idx)) * 2 + size_t(g.width(5)) * size_t(g.height(5)) * 2);
+    }
+    // manager portraits (PCX): decode, re-encode, edit, save with backup
+    if (fs::is_directory(fs::path(argv[1]) / "MANAGER")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_pcx";
+        fs::remove_all(w);
+        fs::create_directories(w / "MANAGER");
+        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "MANAGER"))
+            if (e.is_regular_file()) fs::copy_file(e.path(), w / "MANAGER" / e.path().filename());
+        size_t identical = 0, total = 0;
+        for (auto& e : fs::directory_iterator(w / "MANAGER")) {
+            auto raw = em::read_file(e.path());
+            auto img = eddi::decode_pcx(raw);
+            auto back = eddi::encode_pcx(img);
+            CHECK(eddi::decode_pcx(back).pixels == img.pixels);
+            identical += back == raw;
+            ++total;
+        }
+        std::printf("   pcx: %zu of %zu re-encode byte-identically\n", identical, total);
+        eddi::Bm98PcxDoc pd(w);
+        CHECK(pd.load() && pd.count() == total && total > 0 && !pd.dirty());
+        auto bgra = pd.export_bgra(0);
+        CHECK(bgra.size() == size_t(pd.width(0)) * size_t(pd.height(0)) * 4);
+        std::vector<uint8_t> red(40 * 40 * 4, 0);
+        for (size_t k = 0; k < red.size(); k += 4) red[k + 2] = 255, red[k + 3] = 255;
+        CHECK(pd.import_bgra(0, red.data(), 40, 40) && pd.dirty() && pd.changed(0) && !pd.changed(1));
+        CHECK(pd.save() && !pd.dirty());
+        CHECK(fs::exists(w / "MANAGER" / (pd.name(0) + ".bak")));
+        eddi::Bm98PcxDoc pe(w);
+        CHECK(pe.load() && pe.export_bgra(0) == pd.export_bgra(0) && pe.width(0) == pd.width(0));
+        fs::remove_all(w);
     }
     // WAV sounds: scan, header info, replace with .bak
     if (fs::is_directory(fs::path(argv[1]) / "SOUNDS")) {

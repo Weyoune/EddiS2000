@@ -8,6 +8,7 @@
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_all_doc.hpp"
+#include "editor/bm98_font_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/bmh_text_doc.hpp"
@@ -227,6 +228,40 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < oe.count(); ++i)
             if (oe.size_known(i)) CHECK(oe.export_bgra(i)[0] == 255 && fs::exists(w / "GRAFIK" / (oe.name(i) + ".bak")));
         std::printf("   overlays: %zu known size, %zu unknown\n", known, unknown);
+        fs::remove_all(w);
+    }
+    // fonts (FNT): exact layout, glyph edit, strip import, save with backup
+    if (fs::is_directory(fs::path(argv[1]) / "FONT")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_fnt";
+        fs::remove_all(w);
+        fs::create_directories(w / "FONT");
+        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "FONT"))
+            if (e.is_regular_file()) fs::copy_file(e.path(), w / "FONT" / e.path().filename());
+        for (auto& e : fs::directory_iterator(w / "FONT")) {
+            auto raw = em::read_file(e.path());
+            CHECK(bm98::encode_font(bm98::decode_font(raw)) == raw);
+        }
+        eddi::Bm98FontDoc fd(w);
+        CHECK(fd.load() && fd.count() >= 4 && !fd.dirty());
+        size_t h = 0;
+        for (size_t i = 0; i < fd.count(); ++i)
+            if (fd.name(i) == "HELV08.FNT" || fd.name(i) == "helv08.fnt") h = i;
+        CHECK(fd.height(h) == 8 && fd.first(h) == 32 && fd.last(h) == 255);
+        const auto used = fd.used_colors(h);
+        CHECK(used.size() >= 2);
+        const int ch = 'A';
+        const int before = fd.pixel(h, fd.glyph_x(h, ch), 3);
+        const int other = used[0] == before ? used[1] : used[0];
+        CHECK(fd.set_glyph_pixel(h, ch, 0, 3, other) && fd.pixel(h, fd.glyph_x(h, ch), 3) == other && fd.changed(h));
+        CHECK(!fd.set_glyph_pixel(h, ch, 99, 3, other) && !fd.set_glyph_pixel(h, ch, 0, 3, 250));  // outside the glyph, unused colour
+        CHECK(fd.save() && !fd.dirty());
+        CHECK(fs::exists(w / "FONT" / (fd.name(h) + ".bak")));
+        eddi::Bm98FontDoc fe(w);
+        CHECK(fe.load() && fe.pixel(h, fe.glyph_x(h, ch), 3) == other);
+        auto strip = fe.strip_bgra(h);
+        CHECK(strip.size() == size_t(fe.strip_width(h)) * size_t(fe.height(h)) * 4);
+        CHECK(fe.import_strip_bgra(h, strip.data(), fe.strip_width(h), fe.height(h)) && !fe.dirty());  // the exported strip maps back to the same indices
+        std::printf("   fonts: %zu files, HELV08 strip %d x %d, %zu colours\n", fe.count(), fe.strip_width(h), fe.height(h), used.size());
         fs::remove_all(w);
     }
     // WAV sounds: scan, header info, replace with .bak

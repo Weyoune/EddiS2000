@@ -244,6 +244,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 | Töne | `SOUNDS\`, `KOMMENT\`, `CDSOUND\` | Die WAV-Dateien des Spiels (einfache RIFF/WAVE-Dateien): Liste mit Format und Dauer, Abspielen, als WAV speichern, durch eine andere PCM-WAV ersetzen. Die Sicherung `<Name>.wav.bak` entsteht beim ersten Ersetzen; es wird sofort geschrieben, nicht erst mit Strg+S |
 | Manager-Fotos | `MANAGER\M01.PCX` … | Die 13 Porträts (104 x 112, 256 Farben, ZSoft-PCX): Anzeige 3-fach, als PNG speichern, aus PNG ersetzen (auf Größe und Palette der Datei gebracht, nächste Palettenfarbe), „Auf Original“. Strg+S schreibt, `.bak` je Datei beim ersten Mal; alle 13 Originale werden byte-identisch wieder kodiert |
 | Bilder (ALL) | `WAPPEN\*.ALL`, `FASTGFX\*.ALL`, `GRAFIK\*.ALL` | Alle Bilddateien der Kennung „ALLF“: die 280 Vereinswappen (256 x 256, gepackt), die Symbolblätter und die Bilder in GRAFIK. Anzeige, als PNG speichern, aus PNG ersetzen (auf die Größe angepasst; durchsichtig = Schlüsselfarbe Grün 0x07E0), „Auf Original“. Das Spiel speichert jedes Bild zweimal (RGB565 und RGB555); beim Ersetzen werden beide geschrieben, ein gepacktes Bild wird wieder gepackt (die Datei wird meist kleiner). Bilder, die nur 8 Bit haben, werden gezeigt, aber nicht bearbeitet |
+| Schriften | `FONT\*.FNT` | Die sechs Schriften (HELV08/09/11/13, AR20, AR24): Zeichenliste mit Breite, Vergrößerung des Zeichens zum Malen (Klick = malen, Rechtsklick = Farbe aufnehmen), Beispieltext in der Schrift, ganzen Schriftstreifen als PNG speichern oder aus PNG ersetzen. Breite und Lage der Zeichen bleiben, nur die Pixel in den Farben der Schrift ändern sich; das Leerzeichen wird nicht bearbeitet |
 
 - Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
   hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht
@@ -295,3 +296,12 @@ im Editor nachgebaut). Alle 40 lesbaren Dateien von BM98 und BM97 entpacken. Bea
 bei denen die Tabelle nicht zu den Daten passt) wird die Form nur geschätzt und das Bild nur angezeigt und exportiert. Andere `.IMG`-Dateien
 sind kein IMAG: `SPIESTAT.IMG` ist ein ALLF und erscheint bei „GRAFIK (Bilder)“; `STADION.IMG`, `SPKO0.IMG`, `HAND.IMG`, `KARTEN.IMG`
 und `ALPHA41.IMG` (roher Block ohne Kennung) sind nicht entschlüsselt.
+
+### Schriften (`FONT\*.FNT`)
+
+Auch das Schriftformat stammt aus dem Spielcode (`BM98.EXE`, Laderoutine `sub_40B01A`); die genaue Dateigröße aller sechs Dateien von BM98 und
+BM97 stimmt mit dem Aufbau überein: 4 Byte Kennung („FONT“, bei AR20/AR24 „TNOF“), 768 Byte Palette, erstes und letztes Zeichen (32 bis 255), Höhe,
+ein Wert „extra“, pro Zeichen die x-Lage im Streifen und die Breite, danach der Streifen als 8-Bit-Bild (Palettenindizes, Index 0 =
+Hintergrund) und ein Endbyte. Die Vorschau nimmt die Palette der Datei; eine Palette aus lauter Nullen ersetzt das Spiel durch Schwarz/Weiß, das macht der
+Editor ebenso. Eine unveränderte Schrift wird Byte für Byte zurückgeschrieben (geprüft an allen Dateien). Nicht untersucht: das genaue Verhalten
+des Spiels beim Zeichnen (Zeilenabstand = Wert „extra“ ist vermutet) und wozu bei AR20/AR24 das Leerzeichen dieselben Spalten wie das „!“ belegt.

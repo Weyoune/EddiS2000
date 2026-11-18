@@ -17,6 +17,7 @@
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_save_doc.hpp"
 #include "editor/bm98_all_doc.hpp"
+#include "editor/bm98_font_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/eddi_texts.hpp"
@@ -42,6 +43,7 @@ enum {
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
     X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
     Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER,
+    Z_FILE = 4090, Z_LIST, Z_CANVAS, Z_COLOR, Z_EXPORT, Z_IMPORT, Z_RESET, Z_INFO, Z_SAMPLE,
     IDM_SAVE = 4100, IDM_EXIT,
 };
 
@@ -110,6 +112,11 @@ struct State {
     // icon sheets page
     std::unique_ptr<Bm98AllDoc> all;
     HWND y_folder{}, y_list{}, y_pic{}, y_export{}, y_import{}, y_reset{}, y_info{};
+    // fonts page
+    std::unique_ptr<Bm98FontDoc> fnt;
+    HWND z_file{}, z_list{}, z_canvas{}, z_color{}, z_export{}, z_import{}, z_reset{}, z_info{}, z_sample{};
+    int z_ch = -1;
+    std::vector<int> z_colors;
     long y_sel = -1;
     LRESULT y_cur = 0;  // folder shown in the list
     std::vector<uint8_t> y_bgra;
@@ -121,7 +128,7 @@ State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
 
-bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || (S.all && S.all->dirty()) || texts_dirty(); }
+bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || (S.all && S.all->dirty()) || (S.fnt && S.fnt->dirty()) || texts_dirty(); }
 
 void update_title() {
     std::wstring t = std::wstring(L"EddiS2000 - ") + (S.bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98");
@@ -665,6 +672,7 @@ void all_rebuild() {
     if (S.all) S.all->load(size_t(std::max<LRESULT>(0, SendMessageW(S.y_folder, CB_GETCURSEL, 0, 0))));
     ListView_SetItemCountEx(S.y_list, S.all ? int(S.all->count()) : 0, 0);
     InvalidateRect(S.y_list, nullptr, TRUE);
+    if (S.all && S.all->count()) ListView_SetItemState(S.y_list, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     all_preview();
     if (S.all) set_status(S.all->status());
 }
@@ -704,6 +712,170 @@ bool all_folder_change() {
     return true;
 }
 
+// ---- fonts (FONT\*.FNT) -------------------------------------------------------------------------------------------
+
+constexpr int kGlyphZoom = 18;
+const char* kFontSample = "Bundesliga Manager 98: Tore, Punkte und Gelb-Rote Karten 0123456789";
+
+size_t fnt_file() { return size_t(std::max<LRESULT>(0, SendMessageW(S.z_file, CB_GETCURSEL, 0, 0))); }
+
+int fnt_color() {
+    const LRESULT s = SendMessageW(S.z_color, CB_GETCURSEL, 0, 0);
+    return s >= 0 && size_t(s) < S.z_colors.size() ? S.z_colors[size_t(s)] : 0;
+}
+
+LRESULT CALLBACK glyph_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    auto cell = [&](LPARAM lp, int& gx, int& gy) {
+        gx = GET_X_LPARAM(lp) / kGlyphZoom;
+        gy = GET_Y_LPARAM(lp) / kGlyphZoom;
+    };
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (S.fnt && S.fnt->count() && S.z_ch >= 0) {
+            const size_t f = fnt_file();
+            const int gw = S.fnt->glyph_w(f, S.z_ch), gh = S.fnt->height(f), gx0 = S.fnt->glyph_x(f, S.z_ch);
+            HPEN grid = CreatePen(PS_SOLID, 1, RGB(200, 200, 200));
+            HGDIOBJ old = SelectObject(dc, grid);
+            for (int y = 0; y < gh; ++y)
+                for (int x = 0; x < gw; ++x) {
+                    const int pix = S.fnt->pixel(f, gx0 + x, y);
+                    uint32_t c = pix == 0 ? 0xE8E8E8u : S.fnt->color(f, pix);  // index 0 = background of the strip
+                    HBRUSH b = CreateSolidBrush(RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
+                    HGDIOBJ ob = SelectObject(dc, b);
+                    Rectangle(dc, x * kGlyphZoom, y * kGlyphZoom, (x + 1) * kGlyphZoom + 1, (y + 1) * kGlyphZoom + 1);
+                    SelectObject(dc, ob);
+                    DeleteObject(b);
+                }
+            SelectObject(dc, old);
+            DeleteObject(grid);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if ((m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || (m == WM_MOUSEMOVE && (w & (MK_LBUTTON | MK_RBUTTON)))) && S.fnt && S.fnt->count() && S.z_ch >= 0) {
+        const size_t f = fnt_file();
+        int gx, gy;
+        cell(l, gx, gy);
+        if (gx >= 0 && gy >= 0 && gx < S.fnt->glyph_w(f, S.z_ch) && gy < S.fnt->height(f)) {
+            if (m == WM_RBUTTONDOWN) {  // pick the colour under the cursor
+                const int idx = S.fnt->pixel(f, S.fnt->glyph_x(f, S.z_ch) + gx, gy);
+                for (size_t k = 0; k < S.z_colors.size(); ++k)
+                    if (S.z_colors[k] == idx) SendMessageW(S.z_color, CB_SETCURSEL, k, 0);
+            } else if (S.fnt->set_glyph_pixel(f, S.z_ch, gx, gy, fnt_color())) {
+                InvalidateRect(h, nullptr, FALSE);
+                InvalidateRect(S.z_sample, nullptr, FALSE);
+                InvalidateRect(S.z_list, nullptr, FALSE);
+                update_title();
+            }
+        }
+        if (m == WM_LBUTTONDOWN) SetCapture(h);
+        return 0;
+    }
+    if (m == WM_LBUTTONUP) {
+        ReleaseCapture();
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+LRESULT CALLBACK sample_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (S.fnt && S.fnt->count()) {
+            const size_t f = fnt_file();
+            const int sh = S.fnt->height(f), z = 2;
+            std::vector<uint8_t> line(size_t(rc.right / z + 2) * size_t(sh) * 4, 0);
+            const int lw = rc.right / z + 2;
+            int x = 2;
+            for (const char* p = kFontSample; *p; ++p) {
+                const int ch = static_cast<unsigned char>(*p);
+                if (ch < S.fnt->first(f) || ch > S.fnt->last(f)) continue;
+                const int gw = S.fnt->glyph_w(f, ch), gx = S.fnt->glyph_x(f, ch);
+                if (ch == 32) {  // the space shares the columns of the next glyph in AR20/AR24: advance only, draw nothing
+                    x += gw + 1;
+                    continue;
+                }
+                for (int yy = 0; yy < sh; ++yy)
+                    for (int xx = 0; xx < gw && x + xx < lw; ++xx)
+                    {
+                        const int idx = S.fnt->pixel(f, gx + xx, yy);  // index 0 is the background of the strip: shown transparent
+                        const uint32_t c = idx == 0 ? uint32_t(GetSysColor(COLOR_BTNFACE)) : S.fnt->color(f, idx);
+                        uint8_t* d = &line[(size_t(yy) * size_t(lw) + size_t(x + xx)) * 4];
+                        d[0] = idx == 0 ? uint8_t(c >> 16) : uint8_t(c); d[1] = uint8_t(c >> 8); d[2] = idx == 0 ? uint8_t(c) : uint8_t(c >> 16); d[3] = 255;
+                    }
+                x += gw + 1;
+            }
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = lw;
+            bi.bmiHeader.biHeight = -sh;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            StretchDIBits(dc, 0, 0, lw * z, sh * z, 0, 0, lw, sh, line.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void fnt_select_file() {
+    S.z_ch = -1;
+    S.z_colors.clear();
+    SendMessageW(S.z_color, CB_RESETCONTENT, 0, 0);
+    if (S.fnt && S.fnt->count()) {
+        const size_t f = fnt_file();
+        for (int c : S.fnt->used_colors(f)) {
+            S.z_colors.push_back(c);
+            uint32_t rgb = S.fnt->color(f, c);
+            wchar_t b[64];
+            swprintf_s(b, L"Farbe %d  (#%06X)", c, rgb);
+            SendMessageW(S.z_color, CB_ADDSTRING, 0, LPARAM(b));
+        }
+        SendMessageW(S.z_color, CB_SETCURSEL, S.z_colors.size() > 1 ? 1 : 0, 0);
+        ListView_SetItemCountEx(S.z_list, int(S.fnt->last(f) - S.fnt->first(f) + 1), 0);
+        SetWindowTextW(S.z_info, (std::to_wstring(S.fnt->height(f)) + L" Pixel hoch, Streifen " + std::to_wstring(S.fnt->strip_width(f)) + L" Pixel breit, Zeichen " + std::to_wstring(S.fnt->first(f)) + L" bis " + std::to_wstring(S.fnt->last(f)) +
+                                 L". Klick = malen, Rechtsklick = Farbe aufnehmen. Breite und Lage der Zeichen bleiben.").c_str());
+    }
+    if (S.fnt && S.fnt->count() > 1) ListView_SetItemState(S.z_list, 1, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    InvalidateRect(S.z_list, nullptr, TRUE);
+    InvalidateRect(S.z_canvas, nullptr, TRUE);
+    InvalidateRect(S.z_sample, nullptr, TRUE);
+}
+
+void fnt_command(int id) {
+    if (!S.fnt || !S.fnt->count()) return;
+    const size_t f = fnt_file();
+    if (id == Z_EXPORT) {
+        std::wstring p = file_dialog(true, L"PNG-Bild (*.png)\0*.png\0", L"png", widen(S.fnt->name(f)) + L".png");
+        if (!p.empty()) set_status(wic_save_png(p, S.fnt->strip_bgra(f), S.fnt->strip_width(f), S.fnt->height(f)) ? "Schriftstreifen gespeichert" : "Das Bild konnte nicht gespeichert werden");
+    } else if (id == Z_IMPORT) {
+        std::wstring p = file_dialog(false, L"Bilder (*.png;*.bmp;*.gif)\0*.png;*.bmp;*.gif\0", L"png", L"");
+        if (p.empty()) return;
+        std::vector<uint8_t> px;
+        int iw = 0, ih = 0;
+        if (!wic_load_image(p, px, iw, ih)) set_status("Die Bilddatei konnte nicht gelesen werden");
+        else set_status(S.fnt->import_strip_bgra(f, px.data(), iw, ih) ? S.fnt->status() + " (noch nicht gespeichert)" : S.fnt->status());
+    } else if (id == Z_RESET) {
+        S.fnt->reset(f);
+    }
+    InvalidateRect(S.z_canvas, nullptr, FALSE);
+    InvalidateRect(S.z_sample, nullptr, FALSE);
+    InvalidateRect(S.z_list, nullptr, FALSE);
+    update_title();
+}
+
 // ---- layout and commands -------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -718,6 +890,7 @@ void show_page(int page) {
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
     vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info}, page == 6);
     vis({S.y_folder, S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info}, page == 7);
+    vis({S.z_file, S.z_list, S.z_canvas, S.z_color, S.z_export, S.z_import, S.z_reset, S.z_info, S.z_sample}, page == 8);
 }
 
 void layout() {
@@ -748,6 +921,16 @@ void layout() {
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
+    } else if (page == 8) {
+        MoveWindow(S.z_file, 4, top, 200, 200, TRUE);
+        MoveWindow(S.z_list, 4, top + 28, 200, ah - 28, TRUE);
+        MoveWindow(S.z_color, 214, top, 230, 200, TRUE);
+        MoveWindow(S.z_export, 452, top - 1, 170, 26, TRUE);
+        MoveWindow(S.z_import, 628, top - 1, 170, 26, TRUE);
+        MoveWindow(S.z_reset, 804, top - 1, 120, 26, TRUE);
+        MoveWindow(S.z_info, 214, top + 30, W - 220, 20, TRUE);
+        MoveWindow(S.z_sample, 214, top + 56, W - 220, 80, TRUE);
+        MoveWindow(S.z_canvas, 214, top + 144, std::min(W - 220, 40 * kGlyphZoom), std::max(100, ah - 144), TRUE);
     } else if (page == 7) {
         MoveWindow(S.y_folder, 4, top, 260, 200, TRUE);
         MoveWindow(S.y_list, 4, top + 28, 260, ah - 28, TRUE);
@@ -824,6 +1007,10 @@ bool save_all() {
         ok = S.sv->save() && ok;
         msg += S.sv->status() + "  ";
     }
+    if (S.fnt && S.fnt->dirty()) {
+        ok = S.fnt->save() && ok;
+        msg += S.fnt->status() + "  ";
+    }
     if (S.all && S.all->dirty()) {
         ok = S.all->save() && ok;
         msg += S.all->status() + "  ";
@@ -863,6 +1050,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id == Z_FILE && code == CBN_SELCHANGE) fnt_select_file();
+        else if (id >= Z_EXPORT && id <= Z_RESET) fnt_command(id);
         else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
         else if (id >= Y_EXPORT && id <= Y_RESET) all_command(id);
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
@@ -949,6 +1138,11 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     t = c == 0 ? std::to_wstring(r) : widen(S.sv->name(pool, r));
+                } else if (nm->hwndFrom == S.z_list && S.fnt && S.fnt->count() && int(r) <= S.fnt->last(fnt_file()) - S.fnt->first(fnt_file())) {
+                    const int ch = S.fnt->first(fnt_file()) + int(r);
+                    if (c == 0) t = ch >= 33 && ch < 127 ? std::wstring(1, wchar_t(ch)) : (ch == 32 ? L"(Leerzeichen)" : L"");
+                    else if (c == 1) t = std::to_wstring(ch);
+                    else t = std::to_wstring(S.fnt->glyph_w(fnt_file(), ch));
                 } else if (nm->hwndFrom == S.y_list && S.all && r < S.all->count()) {
                     t = c == 0 ? widen(S.all->name(r)) + (S.all->changed(r) ? L" *" : L"") : std::to_wstring(S.all->width(r)) + L" x " + std::to_wstring(S.all->height(r));
                 } else if (nm->hwndFrom == S.x_list && S.pcx && r < S.pcx->count()) {
@@ -982,6 +1176,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     SetWindowTextW(S.v_name, widen(S.sv->name(pool, size_t(S.v_sel))).c_str());
                     sv_enable(true);
+                } else if (nm->hwndFrom == S.z_list && S.fnt && S.fnt->count()) {
+                    S.z_ch = S.fnt->first(fnt_file()) + lv->iItem;
+                    InvalidateRect(S.z_canvas, nullptr, TRUE);
                 } else if (nm->hwndFrom == S.y_list) {
                     S.y_sel = lv->iItem;
                     all_preview();
@@ -1050,6 +1247,12 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
     wc.lpszClassName = L"EddiBm98Canvas";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = glyph_proc;
+    wc.lpszClassName = L"EddiBm98Glyph";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = sample_proc;
+    wc.lpszClassName = L"EddiBm98Sample";
+    RegisterClassExW(&wc);
     wc.lpfnWndProc = pic2_proc;
     wc.lpszClassName = L"EddiBm98Pic2";
     RegisterClassExW(&wc);
@@ -1072,7 +1275,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)"}) {
+    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1183,6 +1386,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.pcx = std::make_unique<Bm98PcxDoc>(folder);
     S.pcx->load();
     ListView_SetItemCountEx(S.x_list, int(S.pcx->count()), 0);
+    if (S.pcx->count()) ListView_SetItemState(S.x_list, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
     pcx_preview();
     // icon sheets
     S.y_folder = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, Y_FOLDER);
@@ -1196,6 +1400,21 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.y_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, Y_INFO);
     S.all = std::make_unique<Bm98AllDoc>(folder);
     all_rebuild();
+    // fonts
+    S.fnt = std::make_unique<Bm98FontDoc>(folder);
+    S.fnt->load();
+    S.z_file = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, Z_FILE);
+    for (size_t i = 0; i < S.fnt->count(); ++i) SendMessageW(S.z_file, CB_ADDSTRING, 0, LPARAM(widen(S.fnt->name(i)).c_str()));
+    SendMessageW(S.z_file, CB_SETCURSEL, 0, 0);
+    S.z_list = make_list(Z_LIST, {{L"Zeichen", 90}, {L"Code", 50}, {L"Breite", 50}});
+    S.z_canvas = make(L"EddiBm98Glyph", L"", WS_BORDER, Z_CANVAS);
+    S.z_sample = make(L"EddiBm98Sample", L"", WS_BORDER, Z_SAMPLE);
+    S.z_color = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, Z_COLOR);
+    S.z_export = make(L"BUTTON", L"Streifen als PNG…", BS_PUSHBUTTON | WS_TABSTOP, Z_EXPORT);
+    S.z_import = make(L"BUTTON", L"Streifen aus PNG…", BS_PUSHBUTTON | WS_TABSTOP, Z_IMPORT);
+    S.z_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, Z_RESET);
+    S.z_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, Z_INFO);
+    fnt_select_file();
     if (S.gfx_ok) ListView_SetItemCountEx(S.g_list, int(S.gfx->count()), 0);
     refresh_gfx();
     rebuild_names();

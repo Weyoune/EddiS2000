@@ -5,8 +5,8 @@
 
 namespace eddi {
 
-bool rename_in_pool(em::Bytes& pool, uint8_t* offsets, size_t index, const std::string& iso, std::string& why) {
-    if (iso.empty() || iso.size() > 255 || std::any_of(iso.begin(), iso.end(), [](unsigned char c) { return c < 32 || c >= 127; })) {
+bool rename_in_pool(em::Bytes& pool, uint8_t* offsets, size_t index, const std::string& iso, std::string& why, bool allow_high) {
+    if (iso.empty() || iso.size() > 255 || std::any_of(iso.begin(), iso.end(), [allow_high](unsigned char c) { return c < 32 || (c >= 127 && !(allow_high && c >= 128)); })) {
         why = "Name muss 1 bis 255 darstellbare Zeichen enthalten";
         return false;
     }

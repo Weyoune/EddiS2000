@@ -18,9 +18,13 @@
 
 namespace eddi {
 
+// Character code of the texts: Bundesliga Manager Hattrick uses ISO 646-DE (the slots [ \ ] { | } ~ hold the umlauts), the Windows
+// games BM97/BM98 a CP437 style code (ä = 0x84, ö = 0x94, ü = 0x81, ß = 0xE1, Ä = 0x8E, Ö = 0x99, Ü = 0x9A).
+enum class TextCodec { Iso646De, Cp437 };
+
 class BmhTextDoc {
 public:
-    explicit BmhTextDoc(const std::filesystem::path& game_folder) : folder_(game_folder) {}
+    explicit BmhTextDoc(const std::filesystem::path& game_folder, TextCodec codec = TextCodec::Iso646De) : folder_(game_folder), codec_(codec) {}
 
     bool load();    // TEXTD.BLK, or TEXTE.BLK if there is none
     bool save();    // with one-time .bak; the header's buffer size grows if the texts got longer
@@ -32,15 +36,15 @@ public:
 
     size_t count() const { return strings_.size(); }
     const std::string& bytes(size_t i) const { return strings_.at(i); }      // raw ISO 646-DE bytes
-    std::string display(size_t i) const { return to_display(strings_.at(i)); }
-    std::string original_display(size_t i) const { return to_display(original_.at(i)); }
+    std::string display(size_t i) const { return to_display(strings_.at(i), codec_); }
+    std::string original_display(size_t i) const { return to_display(original_.at(i), codec_); }
     bool changed(size_t i) const { return strings_.at(i) != original_.at(i); }
     size_t changed_count() const;
 
     // A second file (for example the English TEXTE.BLK) for a side by side look; read only
     bool load_reference(const std::filesystem::path& file);
     bool has_reference() const { return !reference_.empty(); }
-    std::string reference_display(size_t i) const { return i < reference_.size() ? to_display(reference_[i]) : std::string(); }
+    std::string reference_display(size_t i) const { return i < reference_.size() ? to_display(reference_[i], codec_) : std::string(); }
     const std::string& reference_name() const { return reference_file_; }
 
     // Sets a text from its editing form; false and status() if it contains characters the game cannot show
@@ -55,11 +59,12 @@ public:
     size_t buffer_size() const { return buffer_size_; }
     size_t data_size() const;
 
-    static std::string to_display(const std::string& bytes);
-    static bool from_display(const std::string& edited, std::string& bytes, std::string& why);
+    static std::string to_display(const std::string& bytes, TextCodec codec = TextCodec::Iso646De);
+    static bool from_display(const std::string& edited, std::string& bytes, std::string& why, TextCodec codec = TextCodec::Iso646De);
 
 private:
     std::filesystem::path folder_;
+    TextCodec codec_ = TextCodec::Iso646De;
     std::string file_;
     em::Bytes header_;   // 7 bytes
     std::vector<std::string> strings_, original_;

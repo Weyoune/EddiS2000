@@ -52,6 +52,7 @@ struct State {
     long sel = -1;
     bool edit_dirty = false;  // the edit box was typed in and not applied yet
     bool filling = false;
+    bool hints = true;
     bool ok = false;
     std::wstring buf;
 };
@@ -82,6 +83,7 @@ int pixel_width(const bmh::Font& f, const std::string& bytes) { return f.text_wi
 
 // German title of the group a text belongs to ("" without hint table)
 std::string group_of(size_t i) {
+    if (!S.hints) return std::string();
     std::string k = hint_group_key(i);
     return k.empty() ? std::string() : group_title(k);
 }
@@ -97,7 +99,7 @@ void rebuild() {
         for (size_t i = 0; i < S.doc->count(); ++i) {
             if (only && !S.doc->changed(i)) continue;
             if (!gkey.empty() && (hint_group_key(i).empty() ? std::string("?") : hint_group_key(i)) != gkey) continue;
-            if (!q.empty() && lower(S.doc->display(i)).find(q) == std::string::npos && std::to_string(i) != q && lower(text_hint(i).name).find(q) == std::string::npos &&
+            if (!q.empty() && lower(S.doc->display(i)).find(q) == std::string::npos && std::to_string(i) != q && (!S.hints || lower(text_hint(i).name).find(q) == std::string::npos) &&
                 lower(group_of(i)).find(q) == std::string::npos)
                 continue;
             S.shown.push_back(i);
@@ -136,6 +138,7 @@ void refresh_buttons() {
 
 // The help text of the selected entry
 std::wstring detail_text(size_t i) {
+    if (!S.hints) return L"Für BM97/BM98 gibt es noch keine Hilfe zu den Texten: die Hilfe gilt für Bundesliga Manager Hattrick.";
     const TextHint& h = text_hint(i);
     if (!h.name[0]) return L"Zu diesem Text gibt es keine Hilfe.";
     std::string t = "Bereich: " + group_of(i) + "   |   Vorgeschlagener Name: " + h.name + " (" + name_words(h.name) + ")\r\nArt: " + kind_title(h.kind);
@@ -186,7 +189,8 @@ bool apply_edit(bool quiet) {
 void fill_groups() {
     SendMessageW(S.group, CB_RESETCONTENT, 0, 0);
     SendMessageW(S.group, CB_ADDSTRING, 0, LPARAM(L"Alle Bereiche"));
-    for (const HintGroup& g : hint_groups()) SendMessageW(S.group, CB_ADDSTRING, 0, LPARAM(widen(g.title + " (" + std::to_string(g.count) + ")").c_str()));
+    if (S.hints)
+        for (const HintGroup& g : hint_groups()) SendMessageW(S.group, CB_ADDSTRING, 0, LPARAM(widen(g.title + " (" + std::to_string(g.count) + ")").c_str()));
     SendMessageW(S.group, CB_SETCURSEL, 0, 0);
 }
 
@@ -199,7 +203,8 @@ void update_reference_label() {
 
 void texts_init(const TextsHost& host) {
     S.host = host;
-    S.doc = std::make_unique<BmhTextDoc>(host.folder);
+    S.hints = !host.bm98;
+    S.doc = std::make_unique<BmhTextDoc>(host.folder, host.bm98 ? TextCodec::Cp437 : TextCodec::Iso646De);
     S.ok = S.doc->load();
     // an English TEXTE.BLK next to the German file serves as comparison automatically
     if (S.ok && S.doc->file_name() != "TEXTE.BLK") {

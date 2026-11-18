@@ -15,6 +15,7 @@ bool BmhTextDoc::load() {
     fs::path p = folder_ / "TEXTD.BLK";
     std::error_code ec;
     if (!fs::is_regular_file(p, ec)) p = folder_ / "TEXTE.BLK";
+    if (!fs::is_regular_file(p, ec)) p = folder_ / "TEXT" / "TEXTD.BLK";  // BM97/BM98
     try {
         em::Bytes d = em::read_file(p);
         if (d.size() < 8) throw em::FormatError("Datei zu kurz");
@@ -98,8 +99,33 @@ bool BmhTextDoc::save() {
     return true;
 }
 
-std::string BmhTextDoc::to_display(const std::string& bytes) {
+std::string BmhTextDoc::to_display(const std::string& bytes, TextCodec codec) {
     std::string out;
+    if (codec == TextCodec::Cp437) {
+        for (unsigned char c : bytes) {
+            switch (c) {
+            case 0x84: out += "ä"; break;
+            case 0x94: out += "ö"; break;
+            case 0x81: out += "ü"; break;
+            case 0xE1: out += "ß"; break;
+            case 0x8E: out += "Ä"; break;
+            case 0x99: out += "Ö"; break;
+            case 0x9A: out += "Ü"; break;
+            case 0x5C: out += "\\\\"; break;
+            case 10: out += "\\n"; break;
+            case 13: out += "\\r"; break;
+            default:
+                if (c < 32 || c >= 127) {
+                    char b[8];
+                    std::snprintf(b, sizeof b, "\\x%02X", c);
+                    out += b;
+                } else {
+                    out.push_back(char(c));
+                }
+            }
+        }
+        return out;
+    }
     for (unsigned char c : bytes) {
         switch (c) {
         case '[': out += "\xC3\x84"; break;   // Ä
@@ -124,8 +150,9 @@ std::string BmhTextDoc::to_display(const std::string& bytes) {
     return out;
 }
 
-bool BmhTextDoc::from_display(const std::string& s, std::string& out, std::string& why) {
+bool BmhTextDoc::from_display(const std::string& s, std::string& out, std::string& why, TextCodec codec) {
     out.clear();
+    const bool cp = codec == TextCodec::Cp437;
     for (size_t i = 0; i < s.size();) {
         unsigned char c = static_cast<unsigned char>(s[i]);
         if (c == '\\') {  // escape
@@ -157,7 +184,7 @@ bool BmhTextDoc::from_display(const std::string& s, std::string& out, std::strin
                 return false;
             }
             // the seven slots of ISO 646-DE can only be typed as the German letters
-            if (c == '[' || c == ']' || c == '{' || c == '|' || c == '}' || c == '~') {
+            if (!cp && (c == '[' || c == ']' || c == '{' || c == '|' || c == '}' || c == '~')) {
                 why = std::string("Das Zeichen ") + char(c) + " gibt es im Spiel nicht, dort steht der Umlaut (Ä Ö Ü ä ö ü ß)";
                 return false;
             }
@@ -169,13 +196,13 @@ bool BmhTextDoc::from_display(const std::string& s, std::string& out, std::strin
             unsigned char n = static_cast<unsigned char>(s[i + 1]);
             char v = 0;
             switch (n) {
-            case 0x84: v = '['; break;
-            case 0x96: v = '\\'; break;
-            case 0x9C: v = ']'; break;
-            case 0xA4: v = '{'; break;
-            case 0xB6: v = '|'; break;
-            case 0xBC: v = '}'; break;
-            case 0x9F: v = '~'; break;
+            case 0x84: v = cp ? char(0x8E) : '['; break;
+            case 0x96: v = cp ? char(0x99) : '\\'; break;
+            case 0x9C: v = cp ? char(0x9A) : ']'; break;
+            case 0xA4: v = cp ? char(0x84) : '{'; break;
+            case 0xB6: v = cp ? char(0x94) : '|'; break;
+            case 0xBC: v = cp ? char(0x81) : '}'; break;
+            case 0x9F: v = cp ? char(0xE1) : '~'; break;
             }
             if (v) {
                 out.push_back(v);
@@ -195,7 +222,7 @@ bool BmhTextDoc::set_text(size_t i, const std::string& edited) {
         return false;
     }
     std::string bytes, why;
-    if (!from_display(edited, bytes, why)) {
+    if (!from_display(edited, bytes, why, codec_)) {
         status_ = why;
         return false;
     }

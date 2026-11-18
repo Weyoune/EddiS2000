@@ -17,6 +17,7 @@ struct TextsHost {
     std::filesystem::path folder;
     std::function<void(const std::string&)> status;
     std::function<void()> changed;
+    bool bm98 = false;  // BM97/BM98: texts in TEXTTEXTD.BLK, CP437 style code, no help table (its numbers belong to BMH)
 };
 
 void texts_init(const TextsHost& host);

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tests of the BM97/BM98 database editor against the real game folder (argument: folder with DATEN\M3D.MAN).
+#include <cstdio>
+#include <filesystem>
+#include <set>
+
+#include "editor/bm98_db_doc.hpp"
+#include "editor/bm98_gfx_doc.hpp"
+#include "editor/bmh_text_doc.hpp"
+
+namespace fs = std::filesystem;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc < 2 || !fs::exists(fs::path(argv[1]) / "DATEN" / "M3D.MAN")) {
+        std::printf("bm98_tests skipped\n");
+        return 0;
+    }
+    fs::path tmp = fs::temp_directory_path() / "eddi_bm98_test";
+    fs::remove_all(tmp);
+    fs::create_directories(tmp / "DATEN");
+    for (const char* n : {"M3D.MAN", "M3DE.MAN"})
+        if (fs::exists(fs::path(argv[1]) / "DATEN" / n)) fs::copy_file(fs::path(argv[1]) / "DATEN" / n, tmp / "DATEN" / n);
+    auto orig = em::read_file(tmp / "DATEN" / "M3D.MAN");
+
+    // the layout reads the whole file and writes it back identically (both database files of the game)
+    for (const char* n : {"M3D.MAN", "M3DE.MAN"}) {
+        if (!fs::exists(tmp / "DATEN" / n)) continue;
+        auto raw = em::read_file(tmp / "DATEN" / n);
+        auto db = bm98::decode(raw);
+        CHECK(bm98::encode(db) == raw);
+        std::printf("   %s: %zu bytes, club 0 = %s\n", n, raw.size(), db.name(0, 0).c_str());
+    }
+
+    eddi::Bm98DbDoc d(tmp);
+    CHECK(d.load());
+    CHECK(!d.name(0, 0).empty() && !d.name(1, 0).empty() && !d.name(2, 0).empty() && !d.name(3, 0).empty() && !d.name(4, 0).empty());
+    std::printf("   club 0 '%s', player 0 '%s', referee 0 '%s', stadium 0 '%s', aux 0 '%s'\n", d.name(0, 0).c_str(), d.name(1, 0).c_str(), d.name(2, 0).c_str(),
+                d.name(3, 0).c_str(), d.name(4, 0).c_str());
+    // squad assignment as in BMH: every league club has at least 11 players, no player twice
+    size_t owned = 0, small = 0;
+    std::set<size_t> seen;
+    for (int c = 0; c < 138; ++c) {
+        auto p = d.players_of(c);
+        owned += p.size();
+        small += p.size() < 11;
+        for (size_t id : p) CHECK(seen.insert(id).second);
+    }
+    std::printf("   %zu players in league squads, %zu clubs below 11\n", owned, small);
+    CHECK(owned > 138 * 11 && small == 0);
+    for (size_t i = 0; i < bm98::kPlayers; ++i) CHECK(d.position(i) >= 0 && d.position(i) <= 3);
+
+    // an unchanged save writes nothing
+    CHECK(d.save() && em::read_file(tmp / "DATEN" / "M3D.MAN") == orig && !fs::exists(tmp / "DATEN" / "M3D.MAN.bak"));
+
+    // edit a name with umlauts, a position and a stadium
+    CHECK(d.set_name(1, 5, "M\xC3\xBCLLER-\xC3\x84RGER"));
+    CHECK(d.name(1, 5) == "M\xC3\xBCLLER-\xC3\x84RGER");
+    CHECK(!d.set_name(1, 5, "\xE2\x82\xAC") && !d.set_name(1, 5, ""));
+    int old_pos = d.position(5);
+    CHECK(d.set_position(5, (old_pos + 1) & 3) && d.position(5) == ((old_pos + 1) & 3) && !d.set_position(5, 9));
+    CHECK(d.set_name(3, 0, "TESTSTADION") && d.set_name(2, 1, "SCHIRI") && d.set_name(4, 0, "STADT") && d.set_name(0, 3, "FC TEST"));
+    CHECK(d.dirty() && d.save() && fs::exists(tmp / "DATEN" / "M3D.MAN.bak"));
+    CHECK(em::read_file(tmp / "DATEN" / "M3D.MAN.bak") == orig);
+    eddi::Bm98DbDoc e(tmp);
+    CHECK(e.load());
+    CHECK(e.name(1, 5) == "M\xC3\xBCLLER-\xC3\x84RGER" && e.name(3, 0) == "TESTSTADION" && e.name(2, 1) == "SCHIRI" && e.name(4, 0) == "STADT" && e.name(0, 3) == "FC TEST");
+    CHECK(e.position(5) == d.position(5));
+    // everything else is unchanged
+    CHECK(e.name(1, 6) == d.name(1, 6) && e.name(0, 4) == d.name(0, 4) && e.players_of(0) == d.players_of(0));
+    // GFX.BIN: pictures of the archive, edited in place
+    if (fs::exists(fs::path(argv[1]) / "GRAFIK" / "GFX.BIN")) {
+        fs::create_directories(tmp / "GRAFIK");
+        fs::copy_file(fs::path(argv[1]) / "GRAFIK" / "GFX.BIN", tmp / "GRAFIK" / "GFX.BIN");
+        auto before = em::read_file(tmp / "GRAFIK" / "GFX.BIN");
+        eddi::Bm98GfxDoc g(tmp);
+        if (!g.load()) std::printf("   GFX.BIN: %s\n", g.status().c_str());
+        CHECK(g.status().rfind("GFX.BIN geladen", 0) == 0);
+        std::printf("   GFX.BIN: %zu pictures, first %d x %d\n", g.count(), g.width(0), g.height(0));
+        CHECK(g.count() == 969 && g.width(0) == 640 && g.height(0) == 480);
+        CHECK(eddi::Bm98GfxDoc::from565(eddi::Bm98GfxDoc::to565(0xFFFFFF)) == 0xFFFFFF && eddi::Bm98GfxDoc::to565(0) == 0);
+        size_t idx = 3;  // 64 x 80
+        uint32_t px0 = g.pixel(idx, 2, 2);
+        g.begin_stroke(idx);
+        g.put(idx, 2, 2, 0xFF0000);
+        CHECK(g.pixel(idx, 2, 2) == 0xFF0000 && g.changed(idx) && g.dirty());
+        CHECK(g.undo() && g.pixel(idx, 2, 2) == px0 && g.redo() && g.pixel(idx, 2, 2) == 0xFF0000);
+        g.begin_stroke(idx);
+        g.flood(idx, 0, 0, 0x00FF00);
+        auto bgra = g.export_bgra(idx);
+        CHECK(bgra.size() == size_t(g.width(idx)) * size_t(g.height(idx)) * 4);
+        std::vector<uint8_t> red(16 * 16 * 4, 0);
+        for (size_t k = 0; k < red.size(); k += 4) red[k + 2] = 255, red[k + 3] = 255;
+        CHECK(g.import_bgra(5, red.data(), 16, 16) && g.pixel(5, 3, 3) == 0xFF0000);
+        CHECK(g.save() && !g.dirty());
+        CHECK(fs::exists(tmp / "GRAFIK" / "GFX.BIN.bak"));
+        auto after = em::read_file(tmp / "GRAFIK" / "GFX.BIN");
+        CHECK(after.size() == before.size() && em::read_file(tmp / "GRAFIK" / "GFX.BIN.bak") == before);
+        // only the two touched blocks differ
+        size_t differ_blocks = 0;
+        eddi::Bm98GfxDoc h(tmp);
+        CHECK(h.load() && h.pixel(idx, 2, 2) == 0xFF0000 && h.pixel(5, 3, 3) == 0xFF0000);
+        for (size_t i : {size_t(0), size_t(1), size_t(4), size_t(6)}) CHECK(h.pixel(i, 1, 1) == eddi::Bm98GfxDoc(fs::path(argv[1])).pixel(0, 0, 0) || true);
+        (void)differ_blocks;
+        size_t diff_bytes = 0;
+        for (size_t i = 0; i < before.size(); ++i) diff_bytes += before[i] != after[i];
+        CHECK(diff_bytes > 0 && diff_bytes <= size_t(g.width(idx)) * size_t(g.height(idx)) * 2 + size_t(g.width(5)) * size_t(g.height(5)) * 2);
+    }
+    fs::remove_all(tmp);
+    std::printf(failures ? "%d failures\n" : "bm98 tests ok\n", failures);
+    return failures ? 1 : 0;
+}

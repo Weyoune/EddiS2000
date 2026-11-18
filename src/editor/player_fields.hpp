@@ -71,7 +71,7 @@ inline int player_strength(const PlayerValues& v) {
 
 // Append `iso` to a name pool and point the u16 offset of entry `index` at it (the game follows
 // offsets only; the old text stays as unused bytes). Returns false and sets `why` if not possible.
-bool rename_in_pool(em::Bytes& pool, uint8_t* offsets, size_t index, const std::string& iso, std::string& why);
+bool rename_in_pool(em::Bytes& pool, uint8_t* offsets, size_t index, const std::string& iso, std::string& why, bool allow_high = false);
 
 // Referee and stadium names have no offset table: they are read in order, each ended by a zero byte.
 // These helpers read and replace entry `index` by rebuilding the pool.

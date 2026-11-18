@@ -17,9 +17,9 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 | Spieler | `M3D.MAN` | Name, Position, Nation, Alter, Form/Technik/Kondition, Bonus, 7 Fähigkeiten; Filter nach Verein; Verein wechseln (freier Kaderplatz) oder Tausch mit einem anderen Spieler |
 | Savegame | `*.FBM` | Manager: Name, Guthaben. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
 | Stadien und Schiedsrichter | `M3D.MAN` oder `*.FBM` | Namen |
-| Bilder | `KB*.VGA`, `W*.VGA` | Alle 107 Bilder: zeichnen (Stift, Linie, Rechteck, Gefüllt, Füllen, Pipette), Rückgängig/Wiederholen, Zoom 1-8x, PNG speichern, PNG/BMP/GIF/JPG importieren (Farben werden der Palette angepasst) |
+| Bilder | `KB/*.VGA`, `W/*.VGA` | Alle 107 Bilder: zeichnen (Stift, Linie, Rechteck, Gefüllt, Füllen, Pipette), Rückgängig/Wiederholen, Zoom 1-8x, PNG speichern, PNG/BMP/GIF/JPG importieren (Farben werden der Palette angepasst) |
 | Palette | `M3PC.COL` | 256 Farben, Werte 0-63 wie die VGA-Karte sie bekommt |
-| Töne | `S�0`..`S�3` | Samples ansehen, abspielen, als WAV speichern und aus WAV ersetzen |
+| Töne | `S/2000` bis `S/2003` | Samples ansehen, abspielen, als WAV speichern und aus WAV ersetzen |
 
 - **Werte** werden gegen die Originalbereiche geprüft (Fähigkeiten 0–3, Form/Technik/Kondition 0–99,
   Alter 16–47, Nation 0–61). Bits, die noch nicht verstanden sind, bleiben unverändert.

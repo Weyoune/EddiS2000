@@ -58,6 +58,10 @@ public:
     // Leagues are consecutive id ranges: 5 x 18 clubs, then 4 x 12; ids 138.. are cup-only clubs (-1)
     static int league_of(size_t team);
 
+    // Desktop layouts: five slots of 864 bytes (block accd8), see bmh_desktop_doc.hpp
+    std::vector<uint8_t> desktop_slot(int slot) const;
+    bool set_desktop_slot(int slot, const std::vector<uint8_t>& bytes);
+
     // Raw access to every block of the savegame (for experts): offsets are inside the block
     struct BlockInfo {
         uint32_t address;

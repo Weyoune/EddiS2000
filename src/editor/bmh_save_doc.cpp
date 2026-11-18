@@ -344,3 +344,22 @@ bool BmhSaveDoc::write_raw(size_t index, size_t offset, int width, uint32_t valu
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+std::vector<uint8_t> BmhSaveDoc::desktop_slot(int slot) const {
+    if (slot < 0 || slot >= 5) return {};
+    const uint8_t* p = save_.data(0xaccd8) + size_t(slot) * 0x360;
+    return std::vector<uint8_t>(p, p + 0x360);
+}
+
+bool BmhSaveDoc::set_desktop_slot(int slot, const std::vector<uint8_t>& bytes) {
+    if (slot < 0 || slot >= 5 || bytes.size() != 0x360) return fail("Ungültiger Schreibtisch-Platz");
+    uint8_t* p = save_.data(0xaccd8) + size_t(slot) * 0x360;
+    if (std::equal(bytes.begin(), bytes.end(), p)) return true;
+    std::copy(bytes.begin(), bytes.end(), p);
+    touch();
+    return true;
+}
+
+} // namespace eddi

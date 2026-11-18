@@ -84,11 +84,13 @@ int main(int argc, char** argv) {
         std::array<uint8_t, 13> fw{}, fh{};
         for (size_t i = 0; i < 13; ++i) fw[i] = uint8_t(50 + i * 10), fh[i] = uint8_t(41 + i * 5);
         doc.set_folder_sizes(fw, fh);
-        CHECK(doc.set_location(a, 0));
-        CHECK(!doc.layout().item(a).on_desk && doc.layout().folder_count(0) == 1 && doc.layout().item(a).folder == 0);
+        int ic = 0;
+        for (int i : doc.layout().order()) if (i <= 30) { ic = i; break; }
+        CHECK(doc.set_location(ic, 0));
+        CHECK(!doc.layout().item(ic).on_desk && doc.layout().folder_count(0) == 1 && doc.layout().item(ic).folder == 0);
         CHECK(doc.layout().item(31).kind == 50 && doc.layout().item(31).w == 60 && doc.layout().item(31).h == 46);
         CHECK(chain_ok(doc.layout()));
-        CHECK(doc.set_location(a, -1) && doc.layout().item(a).on_desk && doc.layout().folder_count(0) == 0);
+        CHECK(doc.set_location(ic, -1) && doc.layout().item(ic).on_desk && doc.layout().folder_count(0) == 0);
         CHECK(doc.layout().item(31).w == 50 && doc.layout().item(31).h == 41);
         CHECK(!doc.set_location(40, 0));  // only icons 1..30
     }

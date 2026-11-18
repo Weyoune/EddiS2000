@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+// Document logic of the BMH savegame editor (.FBM): managers (name, balance), clubs (names, read
+// only) and players (the same fields as the database editor). Players, club names and squads live
+// in the savegame exactly like in M3D.MAN, so the player helpers are shared (player_fields.hpp).
+// No user interface; the front end redraws when revision() changes.
+//
+// Not changed: the plain header in front of the magic (it only feeds the load list of the game
+// with date and names; the game reads everything else from the encrypted stream).
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "editor/player_fields.hpp"
+#include "formats/fbm.hpp"
+
+namespace eddi {
+
+class BmhSaveDoc {
+public:
+    static constexpr int kNoClub = -1;
+    explicit BmhSaveDoc(std::filesystem::path file) : file_(std::move(file)) {}
+
+    bool load();
+    bool save();  // safe_write (first time with .bak); checksum is recomputed
+    void revert();
+    bool dirty() const { return dirty_; }
+    unsigned revision() const { return revision_; }
+    const std::string& status() const { return status_; }
+    const std::filesystem::path& file() const { return file_; }
+    bool checksum_was_ok() const { return file_.empty() ? true : save_.checksum_ok; }
+
+    // Managers (slots 0..manager_count()-1; the game has up to 5)
+    int manager_count() const;
+    std::string manager_name(int slot) const;
+    int manager_club(int slot) const;  // club/team index, kNoClub for "no club" (0x165)
+    int balance(int slot) const;       // in EU
+    bool set_manager_name(int slot, const std::string& utf8);
+    bool set_balance(int slot, int value);
+
+    // Clubs (team ids as in this savegame: leagues are shuffled at career start)
+    size_t club_count() const;
+    std::string club_name(size_t id) const;
+
+    // Players
+    size_t player_count() const { return count_players_; }
+    PlayerValues player(size_t id) const;
+    bool set_player(size_t id, const PlayerValues& v);
+    int club_of(size_t id) const { return owners_.at(id); }
+    std::vector<size_t> players_of(int club) const;
+    int strength(size_t id) const { return player_strength(player(id)); }
+
+private:
+    std::filesystem::path file_;
+    bmh::SaveFile save_;
+    bmh::Bytes original_;
+    bmh::DbCounts counts_;
+    size_t count_players_ = 0;
+    std::vector<int> owners_;
+    bool dirty_ = false;
+    unsigned revision_ = 0;
+    std::string status_;
+
+    size_t first_row(int club) const;
+    size_t rows(int club) const;
+    void refresh_owners();
+    void touch() { dirty_ = true; revision_++; }
+    bool fail(const std::string& why) { status_ = why; return false; }
+    uint8_t* mgr(int slot) { return save_.data(0xb6c18) + size_t(slot) * 0xB0C; }
+    const uint8_t* mgr(int slot) const { return save_.data(0xb6c18) + size_t(slot) * 0xB0C; }
+};
+
+} // namespace eddi

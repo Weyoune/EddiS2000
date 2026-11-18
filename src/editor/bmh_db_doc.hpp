@@ -9,19 +9,10 @@
 #include <string>
 #include <vector>
 
+#include "editor/player_fields.hpp"
 #include "formats/m3d.hpp"
 
 namespace eddi {
-
-struct PlayerValues {
-    std::string name;       // UTF-8; stored as ISO 646-DE
-    int position = 0;       // 0 GK, 1 DEF, 2 MID, 3 FWD
-    int nation = 0;         // 0..61 (0 = Germany)
-    int age = 16;           // 16..47
-    int form = 0, technique = 0, condition = 0;  // 0..99
-    int bonus = 0;          // 0..127
-    std::array<int, 7> skills{};  // teamplay, speed, shooting, passing, tackling, free kick, corner (0..3)
-};
 
 class BmhDbDoc {
 public:

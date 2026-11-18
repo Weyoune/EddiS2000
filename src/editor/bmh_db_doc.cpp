@@ -82,26 +82,6 @@ std::string BmhDbDoc::club_short_name(size_t i) const {
     return em::iso646de_to_utf8(n.substr(size_t(s), size_t(l)).c_str());
 }
 
-// A name is appended to its pool and the offset moved; the old text stays as unused bytes
-// (the game only follows offsets). Names must be printable ISO 646-DE.
-static bool rename_in_pool(bmh::Bytes& pool, bmh::Bytes& offsets, size_t index, const std::string& iso, std::string& why) {
-    if (iso.empty() || iso.size() > 255 || std::any_of(iso.begin(), iso.end(), [](unsigned char c) { return c < 32 || c >= 127; })) {
-        why = "Name muss 1 bis 255 darstellbare Zeichen enthalten";
-        return false;
-    }
-    size_t at = em::le16(offsets, index * 2);
-    std::string old(reinterpret_cast<const char*>(pool.data() + at));
-    if (old == iso) return true;
-    if (pool.size() + iso.size() + 1 > 65535) {
-        why = "Namenspool ist voll";
-        return false;
-    }
-    put16(offsets, index * 2, uint16_t(pool.size()));
-    pool.insert(pool.end(), iso.begin(), iso.end());
-    pool.push_back(0);
-    return true;
-}
-
 bool BmhDbDoc::set_club(size_t i, const std::string& name_utf8, int kit, int ss, int sl) {
     if (i >= club_count()) return fail("Verein außerhalb des Bereichs");
     std::string iso;
@@ -115,7 +95,7 @@ bool BmhDbDoc::set_club(size_t i, const std::string& name_utf8, int kit, int ss,
     if (short_ok && (ss < 0 || ss > 15 || sl < 1 || sl > 16 || size_t(ss + sl) > iso.size())) return fail("Ungültige Kurznamens-Auswahl");
     bmh::Database next = db_;
     std::string why;
-    if (!rename_in_pool(next.pools[0], next.club_name_offsets, i, iso, why)) return fail(why);
+    if (!rename_in_pool(next.pools[0], next.club_name_offsets.data(), i, iso, why)) return fail(why);
     next.club_names[i] = iso;
     next.club_kit_selectors[i] = uint8_t(kit);
     if (short_ok) next.club_short_name_offsets[i] = uint8_t((ss << 4) | (sl - 1));
@@ -128,27 +108,14 @@ bool BmhDbDoc::set_club(size_t i, const std::string& name_utf8, int kit, int ss,
 
 PlayerValues BmhDbDoc::player(size_t id) const {
     const bmh::Player& p = db_.players.at(id);
-    uint8_t bonus = db_.player_bonus.at(id);
-    PlayerValues v;
+    PlayerValues v = decode_player({p.w35c, p.w368, p.w364, db_.player_bonus.at(id)});
     v.name = em::iso646de_to_utf8(p.name.c_str());
-    v.position = p.position();
-    v.nation = p.nationality_low() + ((bonus & 128) ? 32 : 0);
-    v.age = p.age();
-    v.form = p.form();
-    v.technique = p.technique();
-    v.condition = p.condition();
-    v.bonus = bonus & 127;
-    for (int s = 0; s < 7; ++s) v.skills[size_t(s)] = p.skill(s);
     return v;
 }
 
 bool BmhDbDoc::set_player(size_t id, const PlayerValues& v) {
     if (id >= player_count()) return fail("Spieler außerhalb des Bereichs");
-    if (v.position < 0 || v.position > 3 || v.nation < 0 || v.nation >= 62 || v.age < 16 || v.age > 47 || v.form < 0 || v.form > 99 ||
-        v.technique < 0 || v.technique > 99 || v.condition < 0 || v.condition > 99 || v.bonus < 0 || v.bonus > 127)
-        return fail("Wert außerhalb des Original-Bereichs");
-    for (int s : v.skills)
-        if (s < 0 || s > 3) return fail("Fähigkeiten liegen zwischen 0 und 3");
+    if (std::string why = check_player(v); !why.empty()) return fail(why);
     std::string iso;
     try {
         iso = em::utf8_to_iso646de(v.name);
@@ -157,16 +124,15 @@ bool BmhDbDoc::set_player(size_t id, const PlayerValues& v) {
     }
     bmh::Database next = db_;
     std::string why;
-    if (!rename_in_pool(next.pools[1], next.player_name_offsets, id, iso, why)) return fail(why);
+    if (!rename_in_pool(next.pools[1], next.player_name_offsets.data(), id, iso, why)) return fail(why);
     bmh::Player& p = next.players[id];
     p.name = iso;
-    // Only the known bit fields are replaced; everything else is kept as it was.
-    p.w35c = (p.w35c & ~0x1FFFFFu) | uint32_t(v.form) | uint32_t(v.technique) << 7 | uint32_t(v.condition) << 14;
-    p.w364 = (p.w364 & ~(3u | (31u << 21))) | uint32_t(v.position) | uint32_t(v.age - 16) << 21;
-    uint32_t skills = 0;
-    for (int s = 0; s < 7; ++s) skills |= uint32_t(v.skills[size_t(s)]) << (2 * s);
-    p.w368 = (p.w368 & 0x07FFC000u) | skills | uint32_t(v.nation & 31) << 27;
-    next.player_bonus[id] = uint8_t(v.bonus | ((v.nation >> 5) << 7));
+    PlayerWords w{p.w35c, p.w368, p.w364, next.player_bonus[id]};
+    encode_player(w, v);
+    p.w35c = w.w35c;
+    p.w368 = w.w368;
+    p.w364 = w.w364;
+    next.player_bonus[id] = w.bonus;
     if (bmh::encode_database(next) != bmh::encode_database(db_)) {
         db_ = std::move(next);
         touch();
@@ -221,11 +187,7 @@ bool BmhDbDoc::move_player(size_t id, int to, int swap) {
     return true;
 }
 
-int BmhDbDoc::strength(size_t id) const {
-    const bmh::Player& p = db_.players.at(id);
-    int raw = ((p.form() >> 3) + 0x5E) * (p.technique() + p.condition()) / 100;
-    return std::min(raw / 2, 99);
-}
+int BmhDbDoc::strength(size_t id) const { return player_strength(player(id)); }
 
 std::vector<std::string> BmhDbDoc::duplicate_player_names() const {
     std::map<std::string, int> n;

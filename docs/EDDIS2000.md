@@ -17,6 +17,9 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 | Spieler | `M3D.MAN` | Name, Position, Nation, Alter, Form/Technik/Kondition, Bonus, 7 Fähigkeiten; Filter nach Verein; Verein wechseln (freier Kaderplatz) oder Tausch mit einem anderen Spieler |
 | Savegame | `*.FBM` | Manager: Name, Guthaben. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
 | Stadien und Schiedsrichter | `M3D.MAN` oder `*.FBM` | Namen |
+| Bilder | `KB*.VGA`, `W*.VGA` | Alle 107 Bilder: zeichnen (Stift, Linie, Rechteck, Gefüllt, Füllen, Pipette), Rückgängig/Wiederholen, Zoom 1-8x, PNG speichern, PNG/BMP/GIF/JPG importieren (Farben werden der Palette angepasst) |
+| Palette | `M3PC.COL` | 256 Farben, Werte 0-63 wie die VGA-Karte sie bekommt |
+| Töne | `S�0`..`S�3` | Samples ansehen, abspielen, als WAV speichern und aus WAV ersetzen |
 
 - **Werte** werden gegen die Originalbereiche geprüft (Fähigkeiten 0–3, Form/Technik/Kondition 0–99,
   Alter 16–47, Nation 0–61). Bits, die noch nicht verstanden sind, bleiben unverändert.
@@ -43,6 +46,29 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 
 ## Noch nicht enthalten
 
-BMP und BM97/98, weitere Savegame-Felder (Finanzen im Detail, Tabellen, Kalender, Transfermarkt),
-Wappen/Grafiken von BMH. Ob das Original eine bearbeitete Datei lädt, ist nur durch Probieren im Spiel
+BMP und BM97/98, weitere Savegame-Felder (Finanzen im Detail, Tabellen, Kalender, Transfermarkt), Schriften (`F*.FNT`), Musik-Sequenzen,
+Ob das Original eine bearbeitete Datei lädt, ist nur durch Probieren im Spiel
 zu prüfen; die Tests prüfen Format und Round-Trip, nicht das Spielverhalten.
+
+## Bilder, Palette, Töne (BMH)
+
+- **Bilder:** Die Palette wählt der Editor wie das Original: sieben Vollbilder (KB128, 131, 132, 136, 137,
+  138, 139) tragen eine eigene, KB40-46 und 48 benutzen die von KB128, KB47 die von KB131, alle anderen
+  `M3PC.COL`. Im Auswahlfeld lässt sich das ändern (nur die Anzeige und die Farbzuordnung beim Import, nicht
+  was gespeichert wird). Beim Speichern wird das Bild neu gepackt (die Bytes müssen nicht dem Original
+  entsprechen, die Pixel schon) und eine eigene Palette bleibt erhalten. Die Bildgröße legt BMH teils im
+  Programm fest, ändern Sie sie nur, wenn Sie wissen, wie das Spiel das Bild verwendet.
+- **Töne:** Ersetzt werden die 8-Bit-Samples (mono). Ein WAV mit 8 oder 16 Bit, mono oder stereo, beliebiger
+  Rate wird auf die Rate des Originals (22050 oder 11025 Hz) umgerechnet. Anfang und Länge eines Samples
+  haben nur 16 Bit, daher fasst eine Klangdatei höchstens rund 64 KB (`2003` ist schon fast voll).
+  Die Musik (`SONG`, `TRCK`, `PART`, `INST`) bleibt unverändert: ihr Aufbau ist noch nicht entschlüsselt.
+  Eine unveränderte Klangdatei wird byte-identisch neu geschrieben (getestet).
+
+## Torszenen
+
+Der Eishockey Manager spielt Torszenen aus Skripten ab (Editor-Tab „Spielszenen“). Bundesliga Manager
+Hattrick hat **keine** solchen Skripte: die Live-Szene („Torchance“) wird im Programm aus Ballkoordinaten
+berechnet (Routine `FUN_0002e60e`). Es gibt dort nichts zu bearbeiten außer den Grafiken. Die Sprites der
+Live-Szene stehen in `KB/68` (Atlas 256x199), die Anzeigetafel in `KB/50` und `KB/66` (Torchancen-Hintergrund);
+alle drei lassen sich unter „Bilder“ bearbeiten. Ein Torszenen-Editor wie beim Eishockey Manager ist für BMH
+nur nach einer Änderung des Programms selbst möglich, nicht durch Datenänderung.

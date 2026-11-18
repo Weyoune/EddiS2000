@@ -38,6 +38,37 @@ public:
     bool set_manager_name(int slot, const std::string& utf8);
     bool set_balance(int slot, int value);
 
+    // More money of a manager (record +0x318 fixed deposit, +0x324 stock portfolio; both i32, EU)
+    int fixed_deposit(int slot) const;
+    int stocks(int slot) const;
+    bool set_fixed_deposit(int slot, int value);
+    bool set_stocks(int slot, int value);
+
+    // League table figures per club (block bb1ec, 168 records of 0x4a bytes: +0x1e points, +0x20 goals for,
+    // +0x22 goals against, +0x24 wins, +0x26 draws, +0x28 defeats; u16 each). Only present in saves that
+    // carry the record block.
+    struct ClubRecord {
+        int points = 0, goals_for = 0, goals_against = 0, wins = 0, draws = 0, defeats = 0;
+        int games() const { return wins + draws + defeats; }
+    };
+    bool has_records() const;
+    size_t record_count() const { return 168; }
+    ClubRecord record(size_t team) const;
+    bool set_record(size_t team, const ClubRecord& r);
+    // Leagues are consecutive id ranges: 5 x 18 clubs, then 4 x 12; ids 138.. are cup-only clubs (-1)
+    static int league_of(size_t team);
+
+    // Raw access to every block of the savegame (for experts): offsets are inside the block
+    struct BlockInfo {
+        uint32_t address;
+        size_t size;
+        bool heap;
+        std::string label;
+    };
+    std::vector<BlockInfo> block_list() const;
+    std::vector<uint8_t> block_bytes(size_t index) const;
+    bool write_raw(size_t index, size_t offset, int width, uint32_t value);  // width 1, 2 or 4, little endian
+
     // Clubs (team ids as in this savegame: leagues are shuffled at career start)
     size_t club_count() const;
     std::string club_name(size_t id) const;

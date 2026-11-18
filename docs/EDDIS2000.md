@@ -15,7 +15,9 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 |---|---|---|
 | Vereine | `M3D.MAN` | Vereinsname, Trikotwahl, Kurzname (Ausschnitt des Namens) |
 | Spieler | `M3D.MAN` | Name, Position, Nation, Alter, Form/Technik/Kondition, Bonus, 7 Fähigkeiten; Filter nach Verein; Verein wechseln (freier Kaderplatz) oder Tausch mit einem anderen Spieler |
-| Savegame | `*.FBM` | Manager: Name, Guthaben. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
+| Savegame | `*.FBM` | Manager: Name, Guthaben, Festgeld, Aktiendepot. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
+| Tabelle | `*.FBM` | Ligatabelle aller 168 Vereine (Punkte, Tore, Siege/Unentschieden/Niederlagen), Filter nach Liga; Punkte = 3 x Siege + Unentschieden gilt in den geprüften Saves, der Editor prüft das nicht |
+| Rohdaten | `*.FBM` | Hex-Ansicht aller 125 Blöcke und Zahlen setzen (1/2/4 Bytes) für Kenner |
 | Stadien und Schiedsrichter | `M3D.MAN` oder `*.FBM` | Namen |
 | Bilder | `KB/*.VGA`, `W/*.VGA` | Alle 107 Bilder: zeichnen (Stift, Linie, Rechteck, Gefüllt, Füllen, Pipette), Rückgängig/Wiederholen, Zoom 1-8x, PNG speichern, PNG/BMP/GIF/JPG importieren (Farben werden der Palette angepasst) |
 | Palette | `M3PC.COL` | 256 Farben, Werte 0-63 wie die VGA-Karte sie bekommt |
@@ -72,3 +74,16 @@ berechnet (Routine `FUN_0002e60e`). Es gibt dort nichts zu bearbeiten außer den
 Live-Szene stehen in `KB/68` (Atlas 256x199), die Anzeigetafel in `KB/50` und `KB/66` (Torchancen-Hintergrund);
 alle drei lassen sich unter „Bilder“ bearbeiten. Ein Torszenen-Editor wie beim Eishockey Manager ist für BMH
 nur nach einer Änderung des Programms selbst möglich, nicht durch Datenänderung.
+
+## Savegame: Tabelle und Rohdaten
+
+- **Tabelle**: Die Zahlen stehen im Block `bb1ec` (168 Datensätze zu je 0x4a Bytes: +0x1e Punkte, +0x20/+0x22
+  Tore, +0x24/+0x26/+0x28 Siege, Unentschieden, Niederlagen). Die Spiele ergeben sich aus der Summe. Die
+  Zugehörigkeit zu einer Liga folgt aus der Nummer (5 x 18 Vereine, dann 4 x 12, ab 138 reine Pokalvereine).
+  Die Spielergebnisse einzelner Spieltage (Block `ba3c4`) und der Spielplan sind nicht als Seite enthalten;
+  den Block gibt es unter „Rohdaten“.
+- **Festgeld** (+0x318) und **Aktiendepot** (+0x324) sind 32-Bit-Zahlen im Managerdatensatz.
+- **Rohdaten**: Offsets sind relativ zum Blockanfang. Das Werkzeug dient dazu, Felder zu finden und zu setzen,
+  die der Editor noch nicht als eigene Seite kennt; es prüft nur, ob der Wert in den Block passt.
+- Das Werkzeug `bmh_save_dump <Datei.FBM> [Liga]` (gebaut mit den Tests) gibt Manager und Tabelle auf der
+  Konsole aus.

@@ -231,3 +231,116 @@ bool BmhSaveDoc::set_name(NameKind k, size_t i, const std::string& utf8) {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+int BmhSaveDoc::fixed_deposit(int slot) const { return int(rd32(mgr(slot) + 0x318)); }
+int BmhSaveDoc::stocks(int slot) const { return int(rd32(mgr(slot) + 0x324)); }
+
+bool BmhSaveDoc::set_fixed_deposit(int slot, int value) {
+    if (slot < 0 || slot >= manager_count()) return fail("Manager außerhalb des Bereichs");
+    if (fixed_deposit(slot) == value) return true;
+    wr32(mgr(slot) + 0x318, uint32_t(value));
+    touch();
+    return true;
+}
+
+bool BmhSaveDoc::set_stocks(int slot, int value) {
+    if (slot < 0 || slot >= manager_count()) return fail("Manager außerhalb des Bereichs");
+    if (stocks(slot) == value) return true;
+    wr32(mgr(slot) + 0x324, uint32_t(value));
+    touch();
+    return true;
+}
+
+namespace {
+// The heap copy of the club records is the LAST block with address 0xbb1ec (the first one is the 4-byte pointer)
+const bmh::SaveBlock* record_block(const bmh::SaveFile& s) {
+    const bmh::SaveBlock* found = nullptr;
+    for (const auto& b : s.blocks)
+        if (b.address == 0xbb1ec && b.heap) found = &b;
+    return found;
+}
+constexpr size_t kRecordSize = 0x4a;
+} // namespace
+
+bool BmhSaveDoc::has_records() const {
+    const auto* b = record_block(save_);
+    return b && b->size >= 168 * kRecordSize;
+}
+
+int BmhSaveDoc::league_of(size_t team) {
+    if (team < 90) return int(team / 18);
+    if (team < 138) return 5 + int((team - 90) / 12);
+    return -1;
+}
+
+static int rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
+static void wr16(uint8_t* p, int v) { p[0] = uint8_t(v), p[1] = uint8_t(v >> 8); }
+
+BmhSaveDoc::ClubRecord BmhSaveDoc::record(size_t team) const {
+    ClubRecord r;
+    const auto* b = record_block(save_);
+    if (!b || team >= 168) return r;
+    const uint8_t* p = save_.state.data() + b->offset + team * kRecordSize;
+    r.points = rd16(p + 0x1e), r.goals_for = rd16(p + 0x20), r.goals_against = rd16(p + 0x22);
+    r.wins = rd16(p + 0x24), r.draws = rd16(p + 0x26), r.defeats = rd16(p + 0x28);
+    return r;
+}
+
+bool BmhSaveDoc::set_record(size_t team, const ClubRecord& r) {
+    const auto* b = record_block(save_);
+    if (!b || team >= 168) return fail("Dieses Savegame enthält keine Vereinsbilanz");
+    for (int v : {r.points, r.goals_for, r.goals_against, r.wins, r.draws, r.defeats})
+        if (v < 0 || v > 65535) return fail("Werte liegen zwischen 0 und 65535");
+    ClubRecord cur = record(team);
+    if (cur.points == r.points && cur.goals_for == r.goals_for && cur.goals_against == r.goals_against && cur.wins == r.wins && cur.draws == r.draws &&
+        cur.defeats == r.defeats)
+        return true;
+    uint8_t* p = save_.state.data() + b->offset + team * kRecordSize;
+    wr16(p + 0x1e, r.points), wr16(p + 0x20, r.goals_for), wr16(p + 0x22, r.goals_against);
+    wr16(p + 0x24, r.wins), wr16(p + 0x26, r.draws), wr16(p + 0x28, r.defeats);
+    touch();
+    return true;
+}
+
+std::vector<BmhSaveDoc::BlockInfo> BmhSaveDoc::block_list() const {
+    static const struct { uint32_t a; const char* n; } names[] = {
+        {0xb6c18, "Manager (5 x 0xB0C)"}, {0xafd04, "Formkurve"}, {0xaccd8, "Schreibtisch-Anordnung"}, {0xa24f7, "Schalter-Einstellungen"},
+        {0xb2cfc, "Aufstellungsformen (M3.DAT)"}, {0xba3c4, "Spielergebnisse"}, {0xbd8f4, "Zufallszahl-Startwert"}, {0xa24f6, "Anzahl Manager"},
+        {0xafb59, "Aktiver Manager"}, {0xba35c, "Spieler: Form/Technik/Kondition"}, {0xba368, "Spieler: Fähigkeiten/Nation"}, {0xba364, "Spieler: Position/Alter"},
+        {0xbb128, "Kaderlisten"}, {0xbb120, "Spielernamen-Verweise"}, {0xba388, "Vereinsnamen-Verweise"}, {0xbb1ec, "Vereinsbilanz"}, {0xaf978, "Postfach (40 x 0xA0)"},
+        {0xac888, "Aktienmarkt"}, {0xb327c, "Taktik-Tafeln"}, {0xb1ddc, "Aufstellungen"}, {0xbd70c, "Kredite"}, {0xba380, "Tabellenplatz-Verlauf"},
+    };
+    std::vector<BlockInfo> out;
+    for (const auto& b : save_.blocks) {
+        BlockInfo i{b.address, b.size, b.heap, {}};
+        for (const auto& n : names)
+            if (n.a == b.address) i.label = n.n;
+        out.push_back(std::move(i));
+    }
+    return out;
+}
+
+std::vector<uint8_t> BmhSaveDoc::block_bytes(size_t index) const {
+    if (index >= save_.blocks.size()) return {};
+    const auto& b = save_.blocks[index];
+    return std::vector<uint8_t>(save_.state.begin() + long(b.offset), save_.state.begin() + long(b.offset + b.size));
+}
+
+bool BmhSaveDoc::write_raw(size_t index, size_t offset, int width, uint32_t value) {
+    if (index >= save_.blocks.size()) return fail("Block außerhalb des Bereichs");
+    const auto& b = save_.blocks[index];
+    if ((width != 1 && width != 2 && width != 4) || offset + size_t(width) > b.size) return fail("Offset liegt außerhalb des Blocks");
+    if (width < 4 && value >= (1u << (8 * width))) return fail("Wert passt nicht in die gewählte Breite");
+    uint8_t* p = save_.state.data() + b.offset + offset;
+    uint32_t cur = 0;
+    for (int i = 0; i < width; ++i) cur |= uint32_t(p[i]) << (8 * i);
+    if (cur == value) return true;
+    for (int i = 0; i < width; ++i) p[i] = uint8_t(value >> (8 * i));
+    if (b.address == 0xbb128 || b.address == 0xba35c || b.address == 0xba368 || b.address == 0xba364) refresh_owners();
+    touch();
+    return true;
+}
+
+} // namespace eddi

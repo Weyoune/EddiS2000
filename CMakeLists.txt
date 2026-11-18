@@ -49,6 +49,8 @@ add_executable(bmh_db_tests tests/bmh_db_tests.cpp)
 target_link_libraries(bmh_db_tests PRIVATE eddi_bmh)
 add_executable(bmh_save_tests tests/bmh_save_tests.cpp)
 target_link_libraries(bmh_save_tests PRIVATE eddi_bmh)
+add_executable(bmh_save_dump tests/bmh_save_dump.cpp)
+target_link_libraries(bmh_save_dump PRIVATE eddi_bmh)
 add_executable(bmh_assets_tests tests/bmh_assets_tests.cpp)
 target_link_libraries(bmh_assets_tests PRIVATE eddi_bmh)
 if(IS_DIRECTORY "${BMH_DATA}")
@@ -74,7 +76,7 @@ endif()
 # Windows front end: native Win32 with Common Controls 6. eddis2000.exe also contains the former em_editor
 # (win_main.cpp with wWinMain renamed), so there is no separate em_editor target any more.
 if(WIN32)
-    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/eddi_assets.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
+    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/eddi_assets.cpp src/editor/eddi_savepages.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
     target_compile_definitions(eddis2000 PRIVATE UNICODE _UNICODE)
     # The Eishockey Manager pages live in win_main.cpp; its entry point is renamed and called by eddi_main.cpp
     set_source_files_properties(src/editor/win_main.cpp PROPERTIES COMPILE_DEFINITIONS "wWinMain=em_editor_main")

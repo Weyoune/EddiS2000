@@ -21,6 +21,7 @@
 #include "editor/bmh_db_doc.hpp"
 #include "editor/bmh_save_doc.hpp"
 #include "editor/eddi_assets.hpp"
+#include "editor/eddi_savepages.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -108,7 +109,7 @@ struct App {
     int sel_club = -1;
     bool filling_club = false;
     // Savegame page extras
-    HWND sg_open{}, sg_file{}, sg_mgr{}, sg_name{}, sg_bal{}, sg_apply{};
+    HWND sg_open{}, sg_file{}, sg_mgr{}, sg_name{}, sg_bal{}, sg_fixed{}, sg_stock{}, sg_apply{};
     std::vector<HWND> sg_labels;
     // Names page (referees, stadiums) of the database or the open savegame
     HWND n_src{}, n_kind{}, n_list{}, n_name{}, n_apply{};
@@ -297,12 +298,14 @@ void apply_player(PlayerPage& p) {
 // ---- Savegame manager row -----------------------------------------------------------------------
 void fill_manager_edit() {
     bool ok = g->save != nullptr;
-    for (HWND h : {g->sg_mgr, g->sg_name, g->sg_bal, g->sg_apply}) EnableWindow(h, ok);
+    for (HWND h : {g->sg_mgr, g->sg_name, g->sg_bal, g->sg_fixed, g->sg_stock, g->sg_apply}) EnableWindow(h, ok);
     if (!ok) return;
     int slot = int(SendMessageW(g->sg_mgr, CB_GETCURSEL, 0, 0));
     if (slot < 0) return;
     SetWindowTextW(g->sg_name, widen(g->save->manager_name(slot)).c_str());
     set_int(g->sg_bal, g->save->balance(slot));
+    set_int(g->sg_fixed, g->save->fixed_deposit(slot));
+    set_int(g->sg_stock, g->save->stocks(slot));
 }
 
 void reload_save_ui() {
@@ -319,6 +322,7 @@ void reload_save_ui() {
     } else {
         SetWindowTextW(g->sg_file, L"(kein Savegame geöffnet)");
     }
+    ui::savepages_reload();
     fill_manager_edit();
     fill_filter(g->pp[1]);
     rebuild_players(g->pp[1]);
@@ -356,7 +360,8 @@ void apply_manager() {
     if (!g->save) return;
     int slot = int(SendMessageW(g->sg_mgr, CB_GETCURSEL, 0, 0));
     if (slot < 0) return;
-    bool ok = g->save->set_manager_name(slot, narrow(get_text(g->sg_name))) && g->save->set_balance(slot, get_int(g->sg_bal));
+    bool ok = g->save->set_manager_name(slot, narrow(get_text(g->sg_name))) && g->save->set_balance(slot, get_int(g->sg_bal)) &&
+              g->save->set_fixed_deposit(slot, get_int(g->sg_fixed)) && g->save->set_stocks(slot, get_int(g->sg_stock));
     set_status(ok ? "Manager übernommen" : g->save->status());
     update_title();
 }
@@ -427,20 +432,24 @@ void place_player_page(PlayerPage& p, int W, int H, int top) {
     MoveWindow(p.ctl[P_SWAPBTN], 825, y + 90, 100, 26, TRUE);
 }
 
+const std::string& page_id(int page) { return g->game.pages.at(size_t(page)).id; }
+
 void show_page_controls(int page) {
-    show({g->clubs, g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}, page == 0);
-    show(g->c_labels, page == 0);
+    const std::string& id = page_id(page);
+    show({g->clubs, g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}, id == "clubs");
+    show(g->c_labels, id == "clubs");
     for (int i = 0; i < 2; ++i) {
         PlayerPage& p = g->pp[i];
-        bool on = page == 1 + i;
+        bool on = id == (i == 0 ? "players" : "savegame");
         for (HWND h : p.ctl) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
         show(p.labels, on);
     }
-    show({g->sg_open, g->sg_file, g->sg_mgr, g->sg_name, g->sg_bal, g->sg_apply}, page == 2);
-    show(g->sg_labels, page == 2);
-    show({g->n_src, g->n_kind, g->n_list, g->n_name, g->n_apply}, page == 3);
-    show(g->n_labels, page == 3);
-    ui::assets_show(page >= 4 ? page - 4 : -1);
+    show({g->sg_open, g->sg_file, g->sg_mgr, g->sg_name, g->sg_bal, g->sg_fixed, g->sg_stock, g->sg_apply}, id == "savegame");
+    show(g->sg_labels, id == "savegame");
+    show({g->n_src, g->n_kind, g->n_list, g->n_name, g->n_apply}, id == "names");
+    show(g->n_labels, id == "names");
+    ui::assets_show(id == "images" ? 0 : id == "palette" ? 1 : id == "sounds" ? 2 : -1);
+    ui::savepages_show(id);
 }
 
 void layout() {
@@ -451,7 +460,8 @@ void layout() {
     MoveWindow(g->tab, 0, 0, W, 26, TRUE);
     int page = TabCtrl_GetCurSel(g->tab);
     show_page_controls(page);
-    if (page == 0) {
+    const std::string& pid_ = page_id(page);
+    if (pid_ == "clubs") {
         int editH = 100, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
         MoveWindow(g->clubs, 4, top, W - 8, listH, TRUE);
         auto put = [&](size_t li, HWND ctl, int x, int yy, int lw, int cw) {
@@ -463,9 +473,9 @@ void layout() {
         put(2, g->c_ss, 8 + 150, y + 28, 90, 50);
         put(3, g->c_sl, 8 + 310, y + 28, 70, 50);
         MoveWindow(g->c_apply, 8, y + 62, 120, 26, TRUE);
-    } else if (page == 1) {
+    } else if (pid_ == "players") {
         place_player_page(g->pp[0], W, H, top);
-    } else if (page == 2) {
+    } else if (pid_ == "savegame") {
         MoveWindow(g->sg_open, 8, top, 170, 26, TRUE);
         MoveWindow(g->sg_file, 190, top + 4, W - 200, 20, TRUE);
         int y = top + 34;
@@ -474,9 +484,13 @@ void layout() {
         MoveWindow(g->sg_name, 370, y, 180, 22, TRUE);
         MoveWindow(g->sg_labels[1], 565, y + 3, 70, 18, TRUE);
         MoveWindow(g->sg_bal, 635, y, 110, 22, TRUE);
+        MoveWindow(g->sg_labels[2], 8, y + 33, 70, 18, TRUE);
+        MoveWindow(g->sg_fixed, 80, y + 30, 110, 22, TRUE);
+        MoveWindow(g->sg_labels[3], 205, y + 33, 60, 18, TRUE);
+        MoveWindow(g->sg_stock, 270, y + 30, 110, 22, TRUE);
         MoveWindow(g->sg_apply, 760, y - 2, 110, 26, TRUE);
-        place_player_page(g->pp[1], W, H, top + 68);
-    } else if (page == 3) {
+        place_player_page(g->pp[1], W, H, top + 98);
+    } else if (pid_ == "names") {
         MoveWindow(g->n_src, 8, top, 220, 200, TRUE);
         MoveWindow(g->n_kind, 240, top, 220, 200, TRUE);
         MoveWindow(g->n_list, 4, top + 34, W - 8, std::max(100, H - 22 - top - 34 - 70), TRUE);
@@ -484,16 +498,18 @@ void layout() {
         MoveWindow(g->n_labels[0], 8, y + 3, 50, 18, TRUE);
         MoveWindow(g->n_name, 60, y, 300, 22, TRUE);
         MoveWindow(g->n_apply, 380, y - 2, 110, 26, TRUE);
-    } else if (page >= 4) {
-        ui::assets_layout(ui::AssetPage(page - 4), 4, top, W - 8, H - sh - top - 4);
+    } else if (pid_ == "images" || pid_ == "palette" || pid_ == "sounds") {
+        ui::assets_layout(pid_ == "images" ? ui::AssetPage::Images : pid_ == "palette" ? ui::AssetPage::Palette : ui::AssetPage::Sounds, 4, top, W - 8, H - sh - top - 4);
+    } else {
+        ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4);
     }
 }
 
 void switch_page() {
     layout();
     int page = TabCtrl_GetCurSel(g->tab);
-    if (page == 1) rebuild_players(g->pp[0]);
-    if (page == 3) rebuild_names();
+    if (page_id(page) == "players") rebuild_players(g->pp[0]);
+    if (page_id(page) == "names") rebuild_names();
 }
 
 // ---- Setup --------------------------------------------------------------------------------------
@@ -542,8 +558,10 @@ void create_controls() {
     g->sg_mgr = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IDC_SG_MGR);
     g->sg_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SG_MNAME);
     g->sg_bal = make(L"EDIT", L"", WS_BORDER | WS_TABSTOP, IDC_SG_BAL);
+    g->sg_fixed = make(L"EDIT", L"", WS_BORDER | WS_TABSTOP, IDC_SG_BAL + 100);
+    g->sg_stock = make(L"EDIT", L"", WS_BORDER | WS_TABSTOP, IDC_SG_BAL + 101);
     g->sg_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_SG_APPLY);
-    for (auto t : {L"Name", L"Guthaben"}) label(g->sg_labels, t);
+    for (auto t : {L"Name", L"Guthaben", L"Festgeld", L"Aktien"}) label(g->sg_labels, t);
     g->pp[1].page_id = 1;
     g->pp[1].src = {
         [] { return g->save != nullptr; },
@@ -669,6 +687,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         if (ui::assets_command(id, code)) return 0;
+        if (ui::savepages_command(id, code)) return 0;
         if (id == IDM_SAVE) save_now();
         else if (id == IDM_REVERT) revert_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
@@ -699,6 +718,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
         { LRESULT res = 0; if (ui::assets_notify(nm, l, res)) return res; }
+        { LRESULT res = 0; if (ui::savepages_notify(nm, l, res)) return res; }
         if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) { switch_page(); return 0; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
@@ -826,6 +846,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         host.status = [](const std::string& s) { set_status(s); };
         host.changed = [] { update_title(); };
         ui::assets_init(host);
+        ui::SavePagesHost sp;
+        sp.inst = inst;
+        sp.main = g->main;
+        sp.font = g->font;
+        sp.doc = [] { return g->save.get(); };
+        sp.status = [](const std::string& s) { set_status(s); };
+        sp.changed = [] { update_title(); };
+        ui::savepages_init(sp);
     }
     if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};

@@ -87,6 +87,37 @@ static void test_one(const fs::path& src) {
         CHECK(m.load() && m.name(eddi::NameKind::Stadium, 1) == "TEST ARENA" && m.club_of(pa) == c2 && m.club_of(pb) == c1);
         CHECK(m.balance(0) == old_balance + 1000000);
     }
+    // money fields, league table figures and raw access
+    {
+        eddi::BmhSaveDoc n(f);
+        CHECK(n.load());
+        int fd = n.fixed_deposit(0), st = n.stocks(0);
+        CHECK(n.set_fixed_deposit(0, fd + 5) && n.set_stocks(0, st + 7));
+        if (n.has_records()) {
+            auto r = n.record(3);
+            r.points += 4;
+            r.goals_for += 2;
+            CHECK(n.set_record(3, r));
+            r.points = 70000;
+            CHECK(!n.set_record(3, r));
+        }
+        auto blocks = n.block_list();
+        CHECK(blocks.size() > 100);
+        size_t seed = 0;
+        for (size_t i = 0; i < blocks.size(); ++i)
+            if (blocks[i].address == 0xbd8f4) seed = i;
+        CHECK(n.write_raw(seed, 0, 4, 0x12345678));
+        CHECK(!n.write_raw(seed, 2, 4, 1) && !n.write_raw(seed, 0, 1, 300));
+        CHECK(n.save());
+        eddi::BmhSaveDoc m(f);
+        CHECK(m.load() && m.fixed_deposit(0) == fd + 5 && m.stocks(0) == st + 7);
+        if (m.has_records()) {
+            std::printf("   league records present: team 3 points %d\n", m.record(3).points);
+            CHECK(m.record(3).points == n.record(3).points);
+        }
+        auto mb = m.block_bytes(seed);
+        CHECK(mb[0] == 0x78 && mb[3] == 0x12);
+    }
     // nothing else changed: a second player is identical to the original file's
     eddi::BmhSaveDoc base(src);
     CHECK(base.load());

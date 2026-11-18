@@ -41,7 +41,7 @@ enum {
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
     X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
-    Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO,
+    Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER,
     IDM_SAVE = 4100, IDM_EXIT,
 };
 
@@ -109,9 +109,9 @@ struct State {
     long x_sel = -1;
     // icon sheets page
     std::unique_ptr<Bm98AllDoc> all;
-    HWND y_list{}, y_pic{}, y_export{}, y_import{}, y_reset{}, y_info{};
+    HWND y_folder{}, y_list{}, y_pic{}, y_export{}, y_import{}, y_reset{}, y_info{};
     long y_sel = -1;
-    std::vector<std::pair<size_t, size_t>> y_rows;  // (file, frame)
+    LRESULT y_cur = 0;  // folder shown in the list
     std::vector<uint8_t> y_bgra;
     int yw = 0, yh = 0;
     std::vector<uint8_t> x_bgra;
@@ -613,7 +613,7 @@ void pcx_command(int id) {
     update_title();
 }
 
-// ---- icon sheets (FASTGFX\*.ALL) --------------------------------------------------------------------------------
+// ---- ALLF pictures (WAPPEN, FASTGFX, GRAFIK) ---------------------------------------------------------------------
 
 LRESULT CALLBACK pic2_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT) {
@@ -643,40 +643,65 @@ LRESULT CALLBACK pic2_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 void all_preview() {
     S.y_bgra.clear();
     S.yw = S.yh = 0;
-    bool on = S.all && S.y_sel >= 0 && size_t(S.y_sel) < S.y_rows.size();
+    bool on = S.all && S.y_sel >= 0 && size_t(S.y_sel) < S.all->count() && S.all->readable(size_t(S.y_sel));
+    bool edit = on && S.all->editable(size_t(S.y_sel));
     if (on) {
-        auto [f, fr] = S.y_rows[size_t(S.y_sel)];
+        size_t f = size_t(S.y_sel);
+        S.y_bgra = S.all->export_bgra(f);
         S.yw = S.all->width(f);
         S.yh = S.all->height(f);
-        S.y_bgra = S.all->export_bgra(f, fr);
-        SetWindowTextW(S.y_info, (std::to_wstring(S.yw) + L" x " + std::to_wstring(S.yh) + L" Pixel, RGB565, Bild " + std::to_wstring(fr + 1) + L" von " + std::to_wstring(S.all->frames(f)) +
-                                  (S.all->changed(f) ? L" (Datei geändert)" : L"") + L"; Grün (0x07E0) = durchsichtig").c_str());
+        SetWindowTextW(S.y_info, (std::to_wstring(S.yw) + L" x " + std::to_wstring(S.yh) + L" Pixel" + (S.all->changed(f) ? L" (geändert)" : L"") +
+                                  L"; Grün (0x07E0) = durchsichtig; das 15-Bit-Gegenstück wird beim Ersetzen mitgeführt").c_str());
     } else {
-        SetWindowTextW(S.y_info, L"");
+        SetWindowTextW(S.y_info, S.y_sel >= 0 ? widen(S.all ? S.all->status() : "").c_str() : L"");
     }
-    for (HWND hh : {S.y_export, S.y_import, S.y_reset}) EnableWindow(hh, on);
+    EnableWindow(S.y_export, on);
+    for (HWND hh : {S.y_import, S.y_reset}) EnableWindow(hh, edit);
     InvalidateRect(S.y_pic, nullptr, TRUE);
 }
 
+void all_rebuild() {
+    S.y_sel = -1;
+    if (S.all) S.all->load(size_t(std::max<LRESULT>(0, SendMessageW(S.y_folder, CB_GETCURSEL, 0, 0))));
+    ListView_SetItemCountEx(S.y_list, S.all ? int(S.all->count()) : 0, 0);
+    InvalidateRect(S.y_list, nullptr, TRUE);
+    all_preview();
+    if (S.all) set_status(S.all->status());
+}
+
 void all_command(int id) {
-    if (!S.all || S.y_sel < 0 || size_t(S.y_sel) >= S.y_rows.size()) return;
-    auto [f, fr] = S.y_rows[size_t(S.y_sel)];
+    if (!S.all || S.y_sel < 0 || size_t(S.y_sel) >= S.all->count()) return;
+    size_t f = size_t(S.y_sel);
     if (id == Y_EXPORT) {
-        std::wstring p = file_dialog(true, L"PNG-Bild (*.png)\0*.png\0", L"png", widen(S.all->name(f)) + L"_" + std::to_wstring(fr) + L".png");
-        if (!p.empty()) set_status(wic_save_png(p, S.all->export_bgra(f, fr), S.all->width(f), S.all->height(f)) ? "Bild gespeichert" : "Das Bild konnte nicht gespeichert werden");
+        std::wstring p = file_dialog(true, L"PNG-Bild (*.png)\0*.png\0", L"png", widen(S.all->name(f)) + L".png");
+        if (!p.empty()) set_status(wic_save_png(p, S.all->export_bgra(f), S.all->width(f), S.all->height(f)) ? "Bild gespeichert" : "Das Bild konnte nicht gespeichert werden");
     } else if (id == Y_IMPORT) {
         std::wstring p = file_dialog(false, L"Bilder (*.png;*.bmp;*.gif;*.jpg)\0*.png;*.bmp;*.gif;*.jpg;*.jpeg\0", L"png", L"");
         if (p.empty()) return;
         std::vector<uint8_t> px;
         int iw = 0, ih = 0;
         if (!wic_load_image(p, px, iw, ih)) set_status("Die Bilddatei konnte nicht gelesen werden");
-        else set_status(S.all->import_bgra(f, fr, px.data(), iw, ih) ? S.all->status() + " (noch nicht gespeichert)" : S.all->status());
+        else set_status(S.all->import_bgra(f, px.data(), iw, ih) ? S.all->status() + " (noch nicht gespeichert)" : S.all->status());
     } else if (id == Y_RESET) {
         S.all->reset(f);
     }
     all_preview();
-    ListView_RedrawItems(S.y_list, 0, int(S.y_rows.size()) - 1);
+    ListView_RedrawItems(S.y_list, int(f), int(f));
     update_title();
+}
+
+// A folder switch drops the pictures that were edited: ask first. Returns false if the switch was cancelled.
+bool all_folder_change() {
+    const LRESULT want = SendMessageW(S.y_folder, CB_GETCURSEL, 0, 0);
+    if (S.all && S.all->dirty()) {
+        int r = MessageBoxW(S.main, L"Es gibt ungespeicherte Änderungen an Bilddateien. Vor dem Wechsel speichern?", L"EddiS2000", MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (r == IDCANCEL) return false;
+        if (r == IDYES && !S.all->save()) return false;
+    }
+    S.y_cur = want;
+    all_rebuild();
+    update_title();
+    return true;
 }
 
 // ---- layout and commands -------------------------------------------------------------------------------------
@@ -692,7 +717,7 @@ void show_page(int page) {
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
     vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info}, page == 6);
-    vis({S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info}, page == 7);
+    vis({S.y_folder, S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info}, page == 7);
 }
 
 void layout() {
@@ -724,7 +749,8 @@ void layout() {
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
     } else if (page == 7) {
-        MoveWindow(S.y_list, 4, top, 260, ah, TRUE);
+        MoveWindow(S.y_folder, 4, top, 260, 200, TRUE);
+        MoveWindow(S.y_list, 4, top + 28, 260, ah - 28, TRUE);
         MoveWindow(S.y_export, 274, top, 170, 26, TRUE);
         MoveWindow(S.y_import, 450, top, 170, 26, TRUE);
         MoveWindow(S.y_reset, 626, top, 130, 26, TRUE);
@@ -837,6 +863,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
         else if (id >= Y_EXPORT && id <= Y_RESET) all_command(id);
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
@@ -922,9 +949,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
                     t = c == 0 ? std::to_wstring(r) : widen(S.sv->name(pool, r));
-                } else if (nm->hwndFrom == S.y_list && S.all && r < S.y_rows.size()) {
-                    auto [f, fr] = S.y_rows[r];
-                    t = c == 0 ? widen(S.all->name(f)) + (S.all->changed(f) ? L" *" : L"") : c == 1 ? std::to_wstring(fr + 1) + L"/" + std::to_wstring(S.all->frames(f)) : std::to_wstring(S.all->width(f)) + L" x " + std::to_wstring(S.all->height(f));
+                } else if (nm->hwndFrom == S.y_list && S.all && r < S.all->count()) {
+                    t = c == 0 ? widen(S.all->name(r)) + (S.all->changed(r) ? L" *" : L"") : std::to_wstring(S.all->width(r)) + L" x " + std::to_wstring(S.all->height(r));
                 } else if (nm->hwndFrom == S.x_list && S.pcx && r < S.pcx->count()) {
                     t = c == 0 ? widen(S.pcx->name(r)) + (S.pcx->changed(r) ? L" *" : L"") : std::to_wstring(S.pcx->width(r)) + L" x " + std::to_wstring(S.pcx->height(r));
                 } else if (nm->hwndFrom == S.w_list && S.wav && r < S.wav->count()) {
@@ -1046,7 +1072,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Icons"}) {
+    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1159,18 +1185,17 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     ListView_SetItemCountEx(S.x_list, int(S.pcx->count()), 0);
     pcx_preview();
     // icon sheets
-    S.y_list = make_list(Y_LIST, {{L"Datei", 100}, {L"Bild", 60}, {L"Größe", 90}});
+    S.y_folder = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, Y_FOLDER);
+    for (const wchar_t* t : {L"WAPPEN (Vereinswappen)", L"FASTGFX (Symbole)", L"GRAFIK (Bilder)"}) SendMessageW(S.y_folder, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.y_folder, CB_SETCURSEL, 0, 0);
+    S.y_list = make_list(Y_LIST, {{L"Datei", 120}, {L"Größe", 100}});
     S.y_pic = make(L"EddiBm98Pic2", L"", WS_BORDER, Y_PIC);
     S.y_export = make(L"BUTTON", L"Als PNG speichern…", BS_PUSHBUTTON | WS_TABSTOP, Y_EXPORT);
     S.y_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, Y_IMPORT);
     S.y_reset = make(L"BUTTON", L"Datei auf Original", BS_PUSHBUTTON | WS_TABSTOP, Y_RESET);
     S.y_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, Y_INFO);
     S.all = std::make_unique<Bm98AllDoc>(folder);
-    S.all->load();
-    for (size_t fi = 0; fi < S.all->count(); ++fi)
-        for (size_t fr = 0; fr < S.all->frames(fi); ++fr) S.y_rows.emplace_back(fi, fr);
-    ListView_SetItemCountEx(S.y_list, int(S.y_rows.size()), 0);
-    all_preview();
+    all_rebuild();
     if (S.gfx_ok) ListView_SetItemCountEx(S.g_list, int(S.gfx->count()), 0);
     refresh_gfx();
     rebuild_names();

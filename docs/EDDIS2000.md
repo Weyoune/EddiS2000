@@ -243,7 +243,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 | Spielstand | `SAVE\SPIELn\game.97` | Spielstand V2.80 öffnen (Dialog, Startordner `SAVE`): Kasse, Kreditlimit, Tageszähler, Namen; siehe unten |
 | Töne | `SOUNDS\`, `KOMMENT\`, `CDSOUND\` | Die WAV-Dateien des Spiels (einfache RIFF/WAVE-Dateien): Liste mit Format und Dauer, Abspielen, als WAV speichern, durch eine andere PCM-WAV ersetzen. Die Sicherung `<Name>.wav.bak` entsteht beim ersten Ersetzen; es wird sofort geschrieben, nicht erst mit Strg+S |
 | Manager-Fotos | `MANAGER\M01.PCX` … | Die 13 Porträts (104 x 112, 256 Farben, ZSoft-PCX): Anzeige 3-fach, als PNG speichern, aus PNG ersetzen (auf Größe und Palette der Datei gebracht, nächste Palettenfarbe), „Auf Original“. Strg+S schreibt, `.bak` je Datei beim ersten Mal; alle 13 Originale werden byte-identisch wieder kodiert |
-| Icons | `FASTGFX\*.ALL` | Symbolblätter (unkomprimiertes „ALLF“: 72-Byte-Kopf mit Breite/Höhe, danach Bilder in RGB565, 8 Byte Nachspann; an allen 6 Dateien von BM98 und den 449 von BM97 geprüft). Jedes Bild einzeln: Anzeige (automatisch vergrößert), als PNG speichern, aus PNG ersetzen (auf die Größe angepasst; durchsichtig = Schlüsselfarbe Grün 0x07E0, die das Spiel nicht zeichnet), „Datei auf Original“. Kopf, Nachspann und Dateigröße bleiben |
+| Bilder (ALL) | `WAPPEN\*.ALL`, `FASTGFX\*.ALL`, `GRAFIK\*.ALL` | Alle Bilddateien der Kennung „ALLF“: die 280 Vereinswappen (256 x 256, gepackt), die Symbolblätter und die Bilder in GRAFIK. Anzeige, als PNG speichern, aus PNG ersetzen (auf die Größe angepasst; durchsichtig = Schlüsselfarbe Grün 0x07E0), „Auf Original“. Das Spiel speichert jedes Bild zweimal (RGB565 und RGB555); beim Ersetzen werden beide geschrieben, ein gepacktes Bild wird wieder gepackt (die Datei wird meist kleiner). Bilder, die nur 8 Bit haben, werden gezeigt, aber nicht bearbeitet |
 
 - Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
   hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht
@@ -274,3 +274,13 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
   `-DBM98_SAVE=<Datei>`): Prüfsumme, Verein des Managers, Namen, Bearbeitung, Neu-Laden. **Nicht** geprüft: dass das Spiel einen
   bearbeiteten Spielstand lädt; bitte zuerst an einer Kopie ausprobieren. Der Tageszähler wird vom Spiel mit seinem eigenen Kalender
   gedeutet; weite Sprünge können Ereignisse (Saisonwechsel, Verträge) überspringen.
+
+### Wappen und andere ALLF-Bilder (Entschlüsselung)
+
+Das Packverfahren der Wappen stammt aus dem Spielcode: `BM98.EXE` lädt ALLF-Dateien in `sub_40E4C7` und entpackt mit `sub_4DB554`
+(rückwärts laufendes LZ: gepackte Bytes werden vom Ende zum Anfang gelesen, das Ergebnis vom Ende zum Anfang geschrieben). Der
+Entpacker ist in `src/formats/bm98_allf.cpp` nachgebaut; alle 279 lesbaren Wappen von BM98 und alle ALLF-Dateien von BM97
+(1140 Dateien in WAPPEN, FASTGFX und GRAFIK) entpacken mit der im Spiel gebildeten Prüfsumme, `WAPPEN\FLAG41.ALL` hat im Original eine
+falsche Prüfsumme (das Spiel lehnt sie ebenfalls ab) und bleibt unlesbar. Der eigene Packer ist ein einfacher
+Greedy-Packer (kleiner als roh, größer als das Original); sein Ergebnis wird beim Speichern wieder entpackt und verglichen.
+Ungeänderte Bilder werden Byte für Byte aus der Originaldatei zurückgeschrieben. Test: `allf_tests <Spielordner> [Ordner für BMP-Abzüge]`.

@@ -1,46 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-// Icon sheets of Bundesliga Manager 97/98: FASTGFX\*.ALL, uncompressed "ALLF" files (verified on all BM98 and BM97 files):
-//   0x00 "ALLF", 0x04 u32 width, 0x08 u32 height, 0x44 u32 bytes per frame (= width * height * 2), 72 byte header,
-//   then n frames of width x height RGB565 little endian, then an 8 byte trailer. The colour 0x07E0 (pure green) is the key
-//   colour the game treats as transparent. (The coats of arms in WAPPEN\*.ALL carry the same signature but are compressed and are
-//   not handled here: such files are skipped.) Edits change pixels in place; header, trailer and file size stay as they are.
-// No user interface.
+// ALLF picture files of Bundesliga Manager 97/98: the coats of arms (WAPPEN\*.ALL, packed 256 x 256), the icon sheets (FASTGFX\*.ALL) and
+// the picture files in GRAFIK\*.ALL (see formats/bm98_allf.hpp for the format). Pictures are decoded when they are first needed. An
+// edit changes the RGB565 image and derives the RGB555 copy from it (the game keeps both and shows the one that fits the display); a
+// changed image that was packed in the file is packed again. The colour 0x07E0 (pure green) is the key colour the game treats as
+// transparent. Pictures with only an 8 bit image are shown but not edited. No user interface.
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
-#include "formats/binary.hpp"
+#include "formats/bm98_allf.hpp"
 
 namespace eddi {
 
 class Bm98AllDoc {
 public:
-    explicit Bm98AllDoc(const std::filesystem::path& game_folder) : dir_(game_folder / "FASTGFX") {}
+    explicit Bm98AllDoc(const std::filesystem::path& game_folder) : root_(game_folder) {}
+    static const std::vector<std::string>& folders();      // "WAPPEN", "FASTGFX", "GRAFIK"
     static constexpr uint16_t kKey = 0x07E0;
 
-    bool load();
-    bool save();                   // writes changed files (one-time .bak each)
+    bool load(size_t folder);                                // lists the ALLF files of a folder (pictures are decoded later)
+    bool save();                                             // writes the changed files (one-time .bak each)
     bool dirty() const;
-    size_t count() const { return files_.size(); }          // files
-    const std::string& name(size_t f) const { return files_.at(f).name; }
-    size_t frames(size_t f) const { return files_.at(f).frames; }
-    int width(size_t f) const { return files_.at(f).w; }
-    int height(size_t f) const { return files_.at(f).h; }
-    bool changed(size_t f) const { return files_.at(f).data != files_.at(f).orig; }
-    std::vector<uint8_t> export_bgra(size_t f, size_t frame) const;   // key colour gets alpha 0
-    bool import_bgra(size_t f, size_t frame, const uint8_t* bgra, int w, int h);  // alpha < 128 becomes the key colour
-    void reset(size_t f) { files_.at(f).data = files_.at(f).orig; }
+    size_t count() const { return files_.size(); }
+    const std::string& name(size_t i) const { return files_.at(i).name; }
+    int width(size_t i) const { return files_.at(i).w; }
+    int height(size_t i) const { return files_.at(i).h; }
+    bool readable(size_t i);                                 // false if the picture cannot be decoded
+    bool editable(size_t i);                                 // has a 16 bit image
+    bool changed(size_t i) const;
+    std::vector<uint8_t> export_bgra(size_t i);              // key colour gets alpha 0
+    bool import_bgra(size_t i, const uint8_t* bgra, int w, int h);  // alpha < 128 becomes the key colour
+    void reset(size_t i);
     const std::string& status() const { return status_; }
 
 private:
     struct File {
+        std::filesystem::path path;
         std::string name;
         int w = 0, h = 0;
-        size_t frames = 0;
-        em::Bytes data, orig;
+        bool tried = false, ok = false;
+        std::unique_ptr<bm98::AllfPicture> pic;
+        bm98::Bytes original;  // the file as read, to write the changed file against
     };
-    std::filesystem::path dir_;
+    bool ensure(size_t i);
+    std::filesystem::path root_;
     std::vector<File> files_;
     std::string status_;
 };

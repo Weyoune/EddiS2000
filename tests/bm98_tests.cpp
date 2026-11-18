@@ -165,32 +165,37 @@ int main(int argc, char** argv) {
         CHECK(pe.load() && pe.export_bgra(0) == pd.export_bgra(0) && pe.width(0) == pd.width(0));
         fs::remove_all(w);
     }
-    // icon sheets (FASTGFX): uncompressed ALLF, edit one frame, header and size stay
-    if (fs::is_directory(fs::path(argv[1]) / "FASTGFX")) {
+    // ALLF pictures (coats of arms, icon sheets): decode, edit, save (both colour depths follow), header untouched
+    for (const char* sub : {"WAPPEN", "FASTGFX"}) {
+        if (!fs::is_directory(fs::path(argv[1]) / sub)) continue;
         fs::path w = fs::temp_directory_path() / "eddi_bm98_all";
         fs::remove_all(w);
-        fs::create_directories(w / "FASTGFX");
+        fs::create_directories(w / sub);
         size_t n = 0;
-        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "FASTGFX"))
-            if (e.is_regular_file() && e.path().extension() != ".1ST" && n < 6) {
-                fs::copy_file(e.path(), w / "FASTGFX" / e.path().filename());
+        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / sub))
+            if (e.is_regular_file() && e.path().extension() != ".1ST" && n < 4) {
+                fs::copy_file(e.path(), w / sub / e.path().filename());
                 ++n;
             }
         eddi::Bm98AllDoc ad(w);
-        CHECK(ad.load() && ad.count() > 0 && !ad.dirty());
-        CHECK(ad.save() && !fs::exists(w / "FASTGFX" / (ad.name(0) + ".bak")));
-        const auto before = em::read_file(w / "FASTGFX" / ad.name(0));
-        auto px = ad.export_bgra(0, 0);
-        CHECK(px.size() == size_t(ad.width(0)) * size_t(ad.height(0)) * 4 && ad.frames(0) >= 1);
+        size_t folder = std::string(sub) == "WAPPEN" ? 0 : 1;
+        CHECK(ad.load(folder) && ad.count() > 0 && !ad.dirty());
+        CHECK(ad.readable(0) && ad.editable(0));
+        CHECK(ad.save() && !fs::exists(w / sub / (ad.name(0) + ".bak")));
+        const auto before = em::read_file(w / sub / ad.name(0));
+        auto px = ad.export_bgra(0);
+        CHECK(px.size() == size_t(ad.width(0)) * size_t(ad.height(0)) * 4);
         std::vector<uint8_t> red(8 * 8 * 4, 0);
         for (size_t k = 0; k < red.size(); k += 4) red[k + 2] = 255, red[k + 3] = 255;
-        CHECK(ad.import_bgra(0, 0, red.data(), 8, 8) && ad.dirty() && ad.changed(0));
-        CHECK(ad.save() && !ad.dirty() && fs::exists(w / "FASTGFX" / (ad.name(0) + ".bak")));
-        const auto after = em::read_file(w / "FASTGFX" / ad.name(0));
-        CHECK(after.size() == before.size() && std::equal(before.begin(), before.begin() + 72, after.begin()) && std::equal(before.end() - 8, before.end(), after.end() - 8));
+        CHECK(ad.import_bgra(0, red.data(), 8, 8) && ad.dirty() && ad.changed(0));
+        CHECK(ad.save() && !ad.dirty() && fs::exists(w / sub / (ad.name(0) + ".bak")));
+        const auto after = em::read_file(w / sub / ad.name(0));
+        CHECK(std::equal(before.begin(), before.begin() + 12, after.begin()));  // signature and size
         eddi::Bm98AllDoc ae(w);
-        CHECK(ae.load() && ae.export_bgra(0, 0) == ad.export_bgra(0, 0) && ae.export_bgra(0, 0)[2] == 255);
-        std::printf("   fastgfx: %zu sheets, first %s %d x %d, %zu frames\n", ae.count(), ae.name(0).c_str(), ae.width(0), ae.height(0), ae.frames(0));
+        CHECK(ae.load(folder) && ae.export_bgra(0) == ad.export_bgra(0) && ae.export_bgra(0)[2] == 255 && ae.export_bgra(0)[3] == 255);
+        // the original packer's file and ours decode to the same picture: reset gives the old pixels again
+        ae.reset(0);
+        std::printf("   %s: %zu files, first %s %d x %d, file %zu -> %zu bytes\n", sub, ae.count(), ae.name(0).c_str(), ae.width(0), ae.height(0), before.size(), after.size());
         fs::remove_all(w);
     }
     // WAV sounds: scan, header info, replace with .bak

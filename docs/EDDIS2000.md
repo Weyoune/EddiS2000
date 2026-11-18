@@ -13,7 +13,7 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 
 | Seite | Datei | Inhalt |
 |---|---|---|
-| Vereine | `M3D.MAN` | Vereinsname, Trikotwahl, Kurzname (Ausschnitt des Namens) |
+| Vereine | `M3D.MAN` | Vereinsname, Trikotwahl, Kurzname (Ausschnitt des Namens) ; Wappen direkt daneben (siehe unten) |
 | Spieler | `M3D.MAN` | Name, Position, Nation, Alter, Form/Technik/Kondition, Bonus, 7 Fähigkeiten; Filter nach Verein; Verein wechseln (freier Kaderplatz) oder Tausch mit einem anderen Spieler |
 | Savegame | `*.FBM` | Manager: Name, Guthaben, Festgeld, Aktiendepot. Spieler wie oben (Wechsel nur als Tausch zweier KI-Vereine) |
 | Tabelle | `*.FBM` | Ligatabelle aller 168 Vereine (Punkte, Tore, Siege/Unentschieden/Niederlagen), Filter nach Liga; Punkte = 3 x Siege + Unentschieden gilt in den geprüften Saves, der Editor prüft das nicht |
@@ -133,3 +133,20 @@ Breite und Höhe lassen sich deshalb nicht einstellen. Ein Symbol, das nicht auf
 in einem Ordner (Datensatz +13, Bits 0-6). Bei den Symbolen wählt man deshalb unter „Ort“ den Schreibtisch oder
 Ordner 1 bis 3; der Editor passt die Größe der Ordner-Schubladen an. Schubladen lassen sich über „Angezeigt“
 ausblenden.
+
+## Wappen (Seite „Vereine“)
+
+Neben den Feldern des gewählten Vereins steht sein Wappen (38 x 38 Pixel, 5-fach vergrößert) mit der Palette:
+- **Zeichnen**: linke Maustaste zeichnet mit der gewählten Farbe, Strg+Klick füllt eine Fläche, rechte Maustaste
+  nimmt die Farbe unter dem Zeiger auf. Strg+Z/Strg+Y oder die Knöpfe machen rückgängig und wiederholen.
+- **PNG**: „Wappen als PNG speichern…“ und „Wappen aus PNG ersetzen…“ (PNG, BMP, GIF, JPG; jede Größe wird auf 38 x 38
+  verkleinert). Beim Ersetzen werden durchsichtige Stellen mit dem typischen Hintergrundmuster der Wappen (Farben 92
+  bis 95, je Pixel das häufigste der ersten 90 Vereine) gemischt und alle Farben der Palette angepasst.
+- **Teilen**: Die Wappen stammen aus Atlas-Dateien `W\<n>.VGA` (8 Wappen je Datei, Wappen Nr. c in Datei c >> 3).
+  Teilen sich mehrere Vereine eine Wappennummer, legt die erste Änderung automatisch eine eigene Kopie in einer freien
+  Zelle an und trägt sie beim Verein ein (Nr. steht unter dem Bild). Sind alle Zellen der vorhandenen Dateien belegt,
+  entsteht die nächste Datei. Höchstens 512 Wappen.
+- **Speichern** (Strg+S) schreibt die geänderten Atlas-Dateien (mit einmaliger `.bak`) und `M3D.MAN`.
+- In dieser Spieledatei haben 224 der 419 Vereine noch keine Atlas-Datei (das Spiel zeigt für sie ein Standardbild); sie
+  bekommen die Datei beim ersten Zeichnen.
+- Nur die Datenbank (`M3D.MAN`) wird umgehängt, nicht die Wappennummern in einem Savegame.

@@ -224,3 +224,25 @@ bool BmhDbDoc::set_name(NameKind k, size_t i, const std::string& utf8) {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+bool BmhDbDoc::set_club_badge(size_t i, int cell) {
+    if (i >= club_count()) return fail("Verein außerhalb des Bereichs");
+    if (cell < 0 || cell > 511) return fail("Wappennummer liegt zwischen 0 und 511");
+    uint16_t old = uint16_t(em::le16(db_.club_badge_selectors, i * 2));
+    uint16_t now = uint16_t((old & ~511) | cell);  // the upper bits stay as they are
+    if (now == old) return true;
+    db_.club_badge_selectors[i * 2] = uint8_t(now);
+    db_.club_badge_selectors[i * 2 + 1] = uint8_t(now >> 8);
+    touch();
+    return true;
+}
+
+std::vector<int> BmhDbDoc::badge_cells() const {
+    std::vector<int> out;
+    for (size_t i = 0; i < club_count(); ++i) out.push_back(club_badge(i));
+    return out;
+}
+
+} // namespace eddi

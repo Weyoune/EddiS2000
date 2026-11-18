@@ -31,6 +31,10 @@ public:
     std::string club_name(size_t i) const;
     int club_kit(size_t i) const { return db_.club_kit_selectors.at(i); }
     bool has_short_name(size_t i) const { return i < db_.counts.n42; }
+    // Crest of a club: number 0..511 (low 9 bits of the badge selector; the file is W<n>.VGA with n = number >> 3)
+    int club_badge(size_t i) const { return em::le16(db_.club_badge_selectors, i * 2) & 511; }
+    bool set_club_badge(size_t i, int cell);
+    std::vector<int> badge_cells() const;  // the crest number of every club
     // Short name = `length` characters of the club name starting at `start` (0..15 / 1..16)
     std::pair<int, int> club_short_range(size_t i) const;
     std::string club_short_name(size_t i) const;

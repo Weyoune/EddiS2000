@@ -22,6 +22,7 @@
 #include "editor/bmh_save_doc.hpp"
 #include "editor/eddi_assets.hpp"
 #include "editor/eddi_savepages.hpp"
+#include "editor/eddi_crest.hpp"
 #include "editor/eddi_desktop.hpp"
 
 #pragma comment(lib, "comctl32.lib")
@@ -148,7 +149,7 @@ std::wstring get_text(HWND e) {
     return s;
 }
 
-bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty(); }
+bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty() || ui::crest_dirty(); }
 
 void update_title() {
     std::wstring t = L"EddiS2000 - " + widen(g->game.name);
@@ -453,6 +454,7 @@ void show_page_controls(int page) {
     ui::assets_show(id == "images" ? 0 : id == "palette" ? 1 : id == "sounds" ? 2 : -1);
     ui::savepages_show(id);
     ui::desktop_show(id == "desktop");
+    ui::crest_show(id == "clubs");
 }
 
 void layout() {
@@ -465,7 +467,8 @@ void layout() {
     show_page_controls(page);
     const std::string& pid_ = page_id(page);
     if (pid_ == "clubs") {
-        int editH = 100, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
+        int editH = 215, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
+        ui::crest_layout(470, y);
         MoveWindow(g->clubs, 4, top, W - 8, listH, TRUE);
         auto put = [&](size_t li, HWND ctl, int x, int yy, int lw, int cw) {
             MoveWindow(g->c_labels[li], x, yy + 3, lw, 18, TRUE);
@@ -643,6 +646,7 @@ std::wstring dispinfo_text(HWND from, int row, int col) {
 bool save_now() {
     std::string msg;
     bool ok = true;
+    if (ui::crest_dirty()) ok = ui::crest_save(msg) && ok;
     if (ui::desktop_dirty()) ok = ui::desktop_save(msg) && ok;  // before the savegame: a slot is written into it
     if (ui::assets_dirty()) ok = ui::assets_save(msg) && ok;
     if (g->db && g->db->dirty()) {
@@ -684,6 +688,8 @@ void revert_all() {
     reload_save_ui();
     ui::assets_revert();
     ui::desktop_revert();
+    ui::crest_revert();
+    ui::crest_select(g->sel_club);
     update_title();
     set_status("Änderungen verworfen");
 }
@@ -696,6 +702,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ui::assets_command(id, code)) return 0;
         if (ui::savepages_command(id, code)) return 0;
         if (ui::desktop_command(id, code)) return 0;
+        if (ui::crest_command(id, code)) return 0;
         if (id == IDM_SAVE) save_now();
         else if (id == IDM_REVERT) revert_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
@@ -740,7 +747,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
             if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
-                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); }
+                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); ui::crest_select(g->sel_club); }
                 if (nm->hwndFrom == g->n_list) { g->sel_name = lv->iItem; fill_names_edit(); }
                 for (PlayerPage& p : g->pp)
                     if (nm->hwndFrom == p.ctl[P_LIST]) { p.sel = lv->iItem; fill_player_edit(p); }
@@ -872,6 +879,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         dh.status = [](const std::string& s) { set_status(s); };
         dh.changed = [] { update_title(); };
         ui::desktop_init(dh);
+        ui::CrestHost ch;
+        ch.inst = inst;
+        ch.main = g->main;
+        ch.font = g->font;
+        ch.folder = g->game.folder;
+        ch.db = [] { return g->db.get(); };
+        ch.status = [](const std::string& s) { set_status(s); };
+        ch.changed = [] { update_title(); };
+        ch.club_changed = [] { InvalidateRect(g->clubs, nullptr, TRUE); };
+        ui::crest_init(ch);
     }
     if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};

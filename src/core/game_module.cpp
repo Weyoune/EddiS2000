@@ -33,7 +33,7 @@ std::vector<PageInfo> pages_for(GameId id) {
                 {"sounds", "Töne"}};
     case GameId::BundesligaManagerHattrick:
         // Stage 2/3 of the plan: database first, savegames next.
-        return {{"clubs", "Vereine"}, {"players", "Spieler"}, {"savegame", "Savegame"}, {"table", "Tabelle"}, {"raw", "Rohdaten"}, {"desktop", "Schreibtisch"}, {"names", "Stadien und Schiedsrichter"},
+        return {{"clubs", "Vereine"}, {"players", "Spieler"}, {"savegame", "Savegame"}, {"table", "Tabelle"}, {"raw", "Rohdaten"}, {"desktop", "Schreibtisch"}, {"names", "Stadien und Schiedsrichter"}, {"texts", "Texte"},
                 {"images", "Bilder"}, {"palette", "Palette"}, {"sounds", "Töne"}, {"fonts", "Schriften"}};
     case GameId::None: break;
     }

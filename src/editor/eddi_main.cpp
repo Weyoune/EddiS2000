@@ -25,6 +25,7 @@
 #include "editor/eddi_crest.hpp"
 #include "editor/eddi_desktop.hpp"
 #include "editor/eddi_fonts.hpp"
+#include "editor/eddi_texts.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -150,7 +151,7 @@ std::wstring get_text(HWND e) {
     return s;
 }
 
-bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty() || ui::crest_dirty() || ui::fonts_dirty(); }
+bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty() || ui::crest_dirty() || ui::fonts_dirty() || ui::texts_dirty(); }
 
 void update_title() {
     std::wstring t = L"EddiS2000 - " + widen(g->game.name);
@@ -458,6 +459,7 @@ void show_page_controls(int page) {
     ui::desktop_show(id == "desktop");
     ui::crest_show(0, id == "clubs");
     ui::fonts_show(id == "fonts");
+    ui::texts_show(id == "texts");
     ui::crest_show(1, id == "table");
 }
 
@@ -513,7 +515,9 @@ void layout() {
     } else if (pid_ == "desktop") {
         ui::desktop_layout(4, top, W - 8, H - sh - top - 4);
     } else {
-        if (pid_ == "fonts") {
+        if (pid_ == "texts") {
+            ui::texts_layout(4, top, W - 8, H - sh - top - 4);
+        } else if (pid_ == "fonts") {
             ui::fonts_layout(4, top, W - 8, H - sh - top - 4);
         } else if (pid_ == "table") {
             ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4 - 235);
@@ -659,6 +663,7 @@ bool save_now() {
     bool ok = true;
     if (ui::crest_dirty()) ok = ui::crest_save(msg) && ok;
     if (ui::fonts_dirty()) ok = ui::fonts_save(msg) && ok;
+    if (ui::texts_dirty() || true) ok = ui::texts_save(msg) && ok;
     if (ui::desktop_dirty()) ok = ui::desktop_save(msg) && ok;  // before the savegame: a slot is written into it
     if (ui::assets_dirty()) ok = ui::assets_save(msg) && ok;
     if (g->db && g->db->dirty()) {
@@ -702,6 +707,7 @@ void revert_all() {
     ui::desktop_revert();
     ui::crest_revert();
     ui::fonts_revert();
+    ui::texts_revert();
     ui::crest_select(0, g->sel_club);
     update_title();
     set_status("Änderungen verworfen");
@@ -717,6 +723,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ui::desktop_command(id, code)) return 0;
         if (ui::crest_command(id, code)) return 0;
         if (ui::fonts_command(id, code)) return 0;
+        if (ui::texts_command(id, code)) return 0;
         if (id == IDM_SAVE) save_now();
         else if (id == IDM_REVERT) revert_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
@@ -749,6 +756,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         { LRESULT res = 0; if (ui::assets_notify(nm, l, res)) return res; }
         { LRESULT res = 0; if (ui::savepages_notify(nm, l, res)) return res; }
         { LRESULT res = 0; if (ui::desktop_notify(nm, l, res)) return res; }
+        { LRESULT res = 0; if (ui::texts_notify(nm, l, res)) return res; }
         if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) { switch_page(); return 0; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
@@ -911,6 +919,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
             fh.status = [](const std::string& s) { set_status(s); };
             fh.changed = [] { update_title(); };
             ui::fonts_init(fh);
+        }
+        {
+            ui::TextsHost th;
+            th.inst = inst;
+            th.main = g->main;
+            th.font = g->font;
+            th.folder = g->game.folder;
+            th.status = [](const std::string& s) { set_status(s); };
+            th.changed = [] { update_title(); };
+            ui::texts_init(th);
         }
         ui::CrestSource db_crests;
         db_crests.available = [] { return g->db != nullptr; };

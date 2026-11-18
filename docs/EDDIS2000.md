@@ -173,3 +173,26 @@ Neben den Feldern des gewählten Vereins steht sein Wappen (38 x 38 Pixel, 5-fac
 - Speichern schreibt die geänderten Schrift-Dateien beziehungsweise `EM.EXE` (jeweils mit einmaliger `.bak`). Eine
   unveränderte Schrift wird byte-identisch zurückgeschrieben (getestet). `EM.EXE` ist das Programm selbst: eine
   Sicherheitskopie vorher ist sinnvoll.
+
+## Texte (BMH)
+
+Der Tab „Texte“ bearbeitet `TEXTD.BLK` (bei der englischen Ausgabe `TEXTE.BLK`): die 1383 Texte des Spiels, Nummer =
+laufende Nummer (0 = „Heim“, 1 = „Auswärts“, …). Die Datei hat einen 7-Byte-Kopf (Kennung, Puffergröße, eine unbekannte
+Zahl) und danach die Texte mit 0-Byte getrennt (Format: OpenBMH `docs/formats/TEXTD.md`).
+
+- **Liste** mit Nummer, Text, Länge in Bytes und der Breite in Pixeln mit der kleinen (BMH3) und der mittleren (BMH2)
+  Schrift, damit man sieht, ob ein Text noch in sein Feld passt. Geänderte Texte tragen ein „*“.
+- **Suchen** (Teil des Textes oder die Nummer) und „nur geänderte“. Das Eingabefeld unter der Liste ändert den gewählten
+  Text; „Übernehmen“ oder ein Klick auf einen anderen Text übernimmt ihn (bei ungültiger Eingabe bleibt man auf dem
+  Text und die Statusleiste sagt warum). „Auf Original“ stellt den Text der geladenen Datei wieder her, darunter steht
+  der Originaltext. Rückgängig und Wiederholen gelten für alle Änderungen.
+- **Schreibweise**: Die sieben Zeichen `[ \ ] { | } ~` sind im Spiel die Umlaute Ä Ö Ü ä ö ü und ß; sie werden als diese
+  Buchstaben angezeigt und eingegeben. Zeichen, die der Editor nicht darstellt (Steuerzeichen, Codes ab 127), stehen als
+  `\n`, `\r` und `\xNN`; ein getippter Rückstrich beginnt so eine Schreibweise. Andere Zeichen (zum Beispiel „€“) gibt
+  das Spiel nicht aus und werden abgelehnt.
+- **Länge**: Texte dürfen länger oder kürzer werden, das Spiel liest sie beim Start der Reihe nach ein. Der Puffer im
+  Kopf (DIAMOND: 25735 Bytes für 25321 Bytes Text) wächst beim Speichern mit, wenn nötig (höchstens 65535 Bytes).
+  Einige Routinen im Spiel kopieren eine feste Zahl Bytes ab einem Text und nehmen die folgenden Texte mit; ändert man die
+  Länge eines solchen Textes, kann das Folgen haben (OpenBMH: `TextDb::raw`). Beim Ändern von Texten mit Platzhaltern
+  (zum Beispiel `%`) lieber Länge und Zeichen beibehalten.
+- Eine unveränderte Datei wird nicht neu geschrieben; sonst entsteht einmalig `TEXTD.BLK.bak`.

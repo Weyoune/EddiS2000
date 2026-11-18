@@ -13,6 +13,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "editor/eddi_fonts.hpp"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -65,7 +66,7 @@ enum Cmd : UINT {
     ID_EDIT_UNDO = 110, ID_EDIT_REDO,
     ID_TOOL_PENCIL = 120, ID_TOOL_LINE, ID_TOOL_RECT, ID_TOOL_FILLRECT, ID_TOOL_FILL, ID_TOOL_PICKER, ID_TOOL_SELECT,
     ID_VIEW_GRID = 130, ID_VIEW_FIT, ID_VIEW_ZOOMIN, ID_VIEW_ZOOMOUT,
-    ID_HELP_ABOUT = 140,
+    ID_HELP_ABOUT = 140, ID_TOOL_FONTS = 141,
     ID_EDIT_COPY = 150, ID_EDIT_CUT, ID_EDIT_PASTE, ID_EDIT_DELETE, ID_EDIT_SELECTALL, ID_EDIT_FLIPH, ID_EDIT_FLIPV, ID_EDIT_ROTATE,
     ID_FILE_EXPORTALL = 160, ID_FILE_IMPORTDIR, ID_FILE_MODPACK, ID_FILE_MODAPPLY, ID_FILE_RESTORE, ID_FILE_NEWSCENE,
     ID_VIEW_DEVIATION = 170, ID_VIEW_CHANGES,
@@ -3397,6 +3398,8 @@ void build_menu(HWND hwnd) {
     AppendMenuW(tool, MF_STRING, ID_TOOL_FILL, L"&Füllen\tF");
     AppendMenuW(tool, MF_STRING, ID_TOOL_PICKER, L"&Pipette\tI");
     AppendMenuW(tool, MF_STRING, ID_TOOL_SELECT, L"&Auswahl\tM");
+    AppendMenuW(tool, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(tool, MF_STRING, ID_TOOL_FONTS, L"S&chriften-Editor (EM.EXE)…");
     AppendMenuW(view, MF_STRING, ID_VIEW_GRID, L"&Raster\tG");
     AppendMenuW(view, MF_STRING, ID_VIEW_FIT, L"Größe &anpassen");
     AppendMenuW(view, MF_STRING, ID_VIEW_ZOOMIN, L"&Vergrößern\t+");
@@ -3513,6 +3516,7 @@ void command(App& a, UINT id) {
             break;
         }
         case ID_FILE_EXIT: SendMessage(a.main, WM_CLOSE, 0, 0); return;
+        case ID_TOOL_FONTS: eddi::ui::fonts_open_window(a.main, a.data); return;
         case ID_EDIT_UNDO:
             if (sound_tab(a)) { sound_stop(); a.sound->revert(); sync_sound(a); }  // sounds: discard all changes
             else if (scene_tab(a)) { scene_stop(a); a.scene->undo(); }

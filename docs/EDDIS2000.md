@@ -154,3 +154,22 @@ Neben den Feldern des gewählten Vereins steht sein Wappen (38 x 38 Pixel, 5-fac
   gemeinsamen Dateien `W*.VGA`, umgehängt in der Datenbank (Seite „Vereine“) oder im Savegame (Seite „Tabelle“).
 - Unter dem Bild steht „Wappen-Nr.“ mit „Zuweisen“: damit bekommt ein Verein ein anderes, schon vorhandenes Wappen.
   Die Tabelle zeigt nur die 168 Vereine der Ligen und Pokalrunden.
+
+## Schriften
+
+**BMH**: Tab „Schriften“, die zwei Dateien `F\BMH2.FNT` (Höhe 8) und `F\BMH3.FNT` (Höhe 6). **Eishockey Manager**: Menü
+„Werkzeug › Schriften-Editor (EM.EXE)…“ öffnet ein eigenes Fenster; die drei Schriften Mini, Flow und NewBold sind in
+`EM.EXE` eingebaut (Tabelle `1bbf:06cd`). Die vierte, „normal.font“, hat in der EXE nur einen Kopf und keine Zeichen.
+
+- Links das Zeichenraster (96 Zeichen ab Code 32, in der BMH-Schrift ein Ersatzzeichen dazu), rechts das gewählte
+  Zeichen stark vergrößert mit der Grundlinie in Rot. Ein Klick setzt oder löscht einen Punkt (je nachdem, was der
+  erste Punkt der Mausbewegung war), die rechte Taste löscht. Rückgängig, Wiederholen, „Zeichen leeren“, Kopieren und
+  Einfügen (auf ein Zeichen anderer Breite, abgeschnitten oder aufgefüllt).
+- Die Sieben Zeichen `[ \ ] { | } ~` sind im Spiel die Umlaute Ä Ö Ü ä ö ü und ß (ISO 646-DE); das Feld über dem Raster
+  nennt den Buchstaben. Die Textvorschau setzt einen beliebigen Text mit der Schrift, wie das Spiel es täte (Umlaute
+  eingeben wie gewohnt).
+- Bearbeitet werden die Punkte; die **Breite eines Zeichens bleibt**, damit Dateigröße und Aufbau unverändert bleiben.
+  Bei BMH lässt sich zusätzlich der **Vorschub** (Abstand zum nächsten Zeichen, 0 bis 64 Pixel) setzen.
+- Speichern schreibt die geänderten Schrift-Dateien beziehungsweise `EM.EXE` (jeweils mit einmaliger `.bak`). Eine
+  unveränderte Schrift wird byte-identisch zurückgeschrieben (getestet). `EM.EXE` ist das Programm selbst: eine
+  Sicherheitskopie vorher ist sinnvoll.

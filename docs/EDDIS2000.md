@@ -364,7 +364,7 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
   von den 162 Dateien packt der Editor 155 Byte für Byte genauso; bei 7 (6 Vollbilder und 1 Sprite) trennt die Originaldatei lange Läufe anders (vermutlich mit einem anderen Programm erzeugt), das Bild bleibt
   in jedem Fall gleich. Unveränderte Bilder werden nicht neu geschrieben, beim Speichern entsteht je Bild einmalig `.bak`. `WAPPEN*.LBM` (IFF-Vorlagen für den Import im Team-Programm) werden nicht gelesen; Wappen
   kommen aus PNG. Die Wappennummer (Bild) eines Vereins ändert man auf der Seite „Vereine“.
-- Geplant (noch nicht enthalten): Schriften, weitere Spielstandfelder, Bearbeiten der Musiknoten.
+- Geplant (noch nicht enthalten): weitere Spielstandfelder, Bearbeiten der Musiknoten.
 
 ### Torszenen (BMP)
 
@@ -392,3 +392,18 @@ Formate nach `docs/re/voc.md` und `cmf.md` des Ports bundesliga-manager-rs. `DIG
   und in den Block des Platzes geschrieben. Alle anderen Bytes (Kopf, Wiederholungsblock des Publikums, Endekennzeichen) bleiben (im Test geprüft: es ändern sich nur Samplebytes des gewählten Platzes).
 - **Titelmusik**: als Datei speichern oder durch eine andere CMF-Datei ersetzen (Kennung „CTMF“ wird geprüft). Die Noten (MIDI-ähnliche Befehle für den FM-Chip) lassen sich hier nicht bearbeiten.
 - Strg+S schreibt; beim ersten Mal entsteht `.bak`. **Nicht geprüft:** dass das Spiel einen ersetzten Ton abspielt; die Wiedergabe der Titelmusik und der Töne im Spiel geschieht mit Sound-Blaster-Treiber (im DOSBox-Aufbau der Sammler-Box).
+
+### Schriften (BMP)
+
+BMP hat keine Schriftdateien: drei einfarbige Schriften (`micro4` 6 Pixel hoch, `flow` 8 Pixel, die Hauptschrift der Oberfläche, und `newbold` 16 Pixel, nur Großbuchstaben) sind in `BMP.EXE` eingebaut
+(Beschreibung in `docs/re/font.md` des Ports bundesliga-manager-rs). Die EXE ist mit **EXEPACK** gepackt. Der Editor entpackt sie, merkt sich für jedes Byte, woher es in der gepackten Datei stammt, und ändert
+Glyphbits **direkt in der gepackten Datei**, wo EXEPACK sie als einfache Bytes (Kopierbefehl) abgelegt hat. Die Dateigröße bleibt gleich; beim Speichern wird die geänderte Datei erneut entpackt und mit dem
+bearbeiteten Abbild verglichen.
+
+- Seite „Schriften“: Schrift wählen, Zeichen wählen (Slots 0x20 bis 0x7E; die Umlaute sitzen auf `[ \ ] { | } ~` = Ä Ö Ü ä ö ü ß), Zeichen vergrößert bearbeiten (Klick = Pixel setzen, Rechtsklick = löschen;
+  rote Linie = Grundlinie), Beispieltext in der Schrift.
+- Breite und Lage der Zeichen bleiben. Zeichen, die in einem gepackten Lauf der EXE liegen (zum Beispiel leere Zeichen), sind mit „(fest)“ markiert und lassen sich nicht ändern: in `micro4` 95 von 95 Zeichen bearbeitbar, in
+  `flow` 88 und in `newbold` 63. Einige Zeichen teilen sich ein Bild (zum Beispiel die Kleinbuchstaben von `newbold` mit den Großbuchstaben); der Editor weist darauf hin.
+- Strg+S schreibt die EXE (beim ersten Mal `BMP.EXE.bak`). Test: Entpacken und Lesen der echten `BMP.EXE`, Ändern eines Bits ändert genau ein Byte der Datei, erneutes Entpacken passt.
+- **Nicht geprüft:** dass das Spiel mit der geänderten EXE startet und die Schrift zeigt; geändert wird nur ein Datenbyte, aber die EXE wird von keinem Prüfsummenverfahren im Editor geschützt (EXEPACK hat keine).
+  Bitte zuerst an einer Kopie des Spielordners probieren.

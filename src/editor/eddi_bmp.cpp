@@ -15,6 +15,7 @@
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bmp_docs.hpp"
 #include "editor/bmp_pic_doc.hpp"
+#include "editor/bmp_font_doc.hpp"
 #include "editor/bmp_scene_doc.hpp"
 #include "editor/bmp_sound_doc.hpp"
 #include "editor/wic_util.hpp"
@@ -39,6 +40,7 @@ enum {
     W_LIST = 5060, W_CANVAS, W_SWATCH, W_IMPORT, W_RESET, W_INFO,
     S_LIST = 5070, S_TRACK, S_FRAMELBL, S_PLAY, S_COPY, S_DEL, S_CANVAS, S_SHEET, S_OBJS, S_X, S_Y, S_SPR, S_APPLYOBJ, S_CX, S_CY, S_SND0, S_SND1, S_SND2, S_SND3, S_AUTHOR, S_APPLYMISC,
     T_LIST = 5300, T_PLAY, T_STOP, T_EXPORT, T_REPLACE, T_RESET, T_INFO,
+    F_FONT = 5320, F_LIST, F_CANVAS, F_SAMPLE, F_INFO,
     S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
     IDM_SAVE = 5100, IDM_EXIT,
 };
@@ -97,6 +99,10 @@ struct State {
     std::vector<uint8_t> b_bgra;
     int bw = 0, bh = 0;
     // crests (the 38 x 38 pictures of the German clubs)
+    // fonts (compiled into BMP.EXE)
+    std::unique_ptr<BmpFontDoc> fnt;
+    HWND f_font{}, f_list{}, f_canvas{}, f_sample{}, f_info{};
+    int f_ch = -1;
     // sounds
     std::unique_ptr<BmpSoundDoc> sn;
     HWND t_list{}, t_play{}, t_stop{}, t_export{}, t_replace{}, t_reset{}, t_info{};
@@ -115,7 +121,7 @@ struct State {
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
-bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()) || (S.sn && S.sn->dirty()); }
+bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()) || (S.sn && S.sn->dirty()) || (S.fnt && S.fnt->dirty()); }
 
 std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
     wchar_t file[MAX_PATH];
@@ -775,6 +781,135 @@ void sound_command(int id) {
     update_title();
 }
 
+// ---- fonts (in BMP.EXE) -----------------------------------------------------------------------------------------------
+
+constexpr int kFontZoom = 18;
+// the game shows the German umlauts from these ASCII slots; the sample text uses them directly
+const char* kFontSample = "Bundesliga Manager Professional: Tore, Punkte, Gelb-Rote Karten 0123456789 [\\] {|} ~";
+
+size_t font_index() { return size_t(std::max<LRESULT>(0, SendMessageW(S.f_font, CB_GETCURSEL, 0, 0))); }
+
+void font_info() {
+    std::wstring t;
+    if (S.fnt && S.fnt->count() && S.f_ch >= 0) {
+        const size_t f = font_index();
+        t = widen(S.fnt->name(f)) + L": Zeichen " + widen(BmpFontDoc::char_label(S.f_ch)) + L", " + std::to_wstring(S.fnt->width(f, S.f_ch)) + L" x " + std::to_wstring(S.fnt->height(f)) + L" Pixel. ";
+        if (!S.fnt->glyph_editable(f, S.f_ch)) t += L"Dieses Zeichen liegt in einem gepackten Lauf der EXE und lässt sich nicht ändern. ";
+        const int sh = S.fnt->shared_with(f, S.f_ch);
+        if (sh >= 0) t += L"Das Zeichen teilt sich sein Bild mit " + widen(BmpFontDoc::char_label(sh)) + L" (Änderungen gelten für beide). ";
+        t += L"Klick = Pixel setzen, Rechtsklick = löschen. Breite und Lage der Zeichen bleiben.";
+    } else if (S.fnt) {
+        t = widen(S.fnt->status());
+    }
+    SetWindowTextW(S.f_info, t.c_str());
+}
+
+LRESULT CALLBACK font_canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (S.fnt && S.fnt->count() && S.f_ch >= 0) {
+            const size_t f = font_index();
+            const int gw = S.fnt->width(f, S.f_ch), gh = S.fnt->height(f);
+            HPEN grid = CreatePen(PS_SOLID, 1, RGB(200, 200, 200));
+            HGDIOBJ old = SelectObject(dc, grid);
+            for (int y = 0; y < gh; ++y)
+                for (int x = 0; x < gw; ++x) {
+                    HBRUSH b = CreateSolidBrush(S.fnt->pixel(f, S.f_ch, x, y) ? RGB(20, 20, 60) : RGB(245, 245, 245));
+                    HGDIOBJ ob = SelectObject(dc, b);
+                    Rectangle(dc, x * kFontZoom, y * kFontZoom, (x + 1) * kFontZoom + 1, (y + 1) * kFontZoom + 1);
+                    SelectObject(dc, ob);
+                    DeleteObject(b);
+                }
+            // the baseline: descent rows lie below it
+            HPEN base = CreatePen(PS_SOLID, 2, RGB(220, 60, 60));
+            SelectObject(dc, base);
+            const int by = (gh - S.fnt->descent(f)) * kFontZoom;
+            MoveToEx(dc, 0, by, nullptr);
+            LineTo(dc, gw * kFontZoom + 1, by);
+            SelectObject(dc, old);
+            DeleteObject(grid);
+            DeleteObject(base);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if ((m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || (m == WM_MOUSEMOVE && (w & (MK_LBUTTON | MK_RBUTTON)))) && S.fnt && S.fnt->count() && S.f_ch >= 0) {
+        const size_t f = font_index();
+        const bool on = m == WM_LBUTTONDOWN || (m == WM_MOUSEMOVE && (w & MK_LBUTTON));
+        const int x = GET_X_LPARAM(l) / kFontZoom, y = GET_Y_LPARAM(l) / kFontZoom;
+        if (x >= 0 && y >= 0 && x < S.fnt->width(f, S.f_ch) && y < S.fnt->height(f)) {
+            if (S.fnt->set_pixel(f, S.f_ch, x, y, on)) {
+                InvalidateRect(h, nullptr, FALSE);
+                InvalidateRect(S.f_sample, nullptr, FALSE);
+                update_title();
+            } else {
+                set_status(S.fnt->status());
+            }
+        }
+        if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) SetCapture(h);
+        return 0;
+    }
+    if (m == WM_LBUTTONUP || m == WM_RBUTTONUP) {
+        ReleaseCapture();
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+LRESULT CALLBACK font_sample_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (S.fnt && S.fnt->count()) {
+            const size_t f = font_index();
+            const int gh = S.fnt->height(f), z = 2;
+            const int lw = rc.right / z + 2;
+            std::vector<uint8_t> line(size_t(lw) * size_t(gh) * 4, 0);
+            for (size_t k = 0; k < line.size(); k += 4) line[k] = line[k + 1] = line[k + 2] = 0xE8, line[k + 3] = 255;
+            int x = 2;
+            for (const char* p = kFontSample; *p; ++p) {
+                const int ch = static_cast<unsigned char>(*p);
+                const int gw = S.fnt->width(f, ch);
+                for (int yy = 0; yy < gh; ++yy)
+                    for (int xx = 0; xx < gw && x + xx < lw; ++xx)
+                        if (S.fnt->pixel(f, ch, xx, yy)) {
+                            uint8_t* d = &line[(size_t(yy) * size_t(lw) + size_t(x + xx)) * 4];
+                            d[0] = 0x3c;
+                            d[1] = 0x14;
+                            d[2] = 0x14;
+                        }
+                x += gw;
+            }
+            paint_bgra(dc, line, lw, gh, z);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void font_select_font() {
+    S.f_ch = -1;
+    ListView_SetItemCountEx(S.f_list, S.fnt && S.fnt->count() ? BmpFontDoc::kGlyphs : 0, 0);
+    InvalidateRect(S.f_list, nullptr, TRUE);
+    InvalidateRect(S.f_canvas, nullptr, TRUE);
+    InvalidateRect(S.f_sample, nullptr, TRUE);
+    if (S.fnt && S.fnt->count()) {
+        ListView_SetItemState(S.f_list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_SetItemState(S.f_list, 33 - BmpFontDoc::kFirst, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    font_info();
+}
+
 // ---- window ------------------------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -789,6 +924,7 @@ void show_page(int page) {
     vis({S.s_list, S.s_track, S.s_framelbl, S.s_play, S.s_copy, S.s_del, S.s_canvas, S.s_sheet, S.s_objs, S.s_x, S.s_y, S.s_spr, S.s_applyobj, S.s_cx, S.s_cy, S.s_snd[0], S.s_snd[1], S.s_snd[2],
          S.s_snd[3], S.s_author, S.s_applymisc, S.s_l[0], S.s_l[1], S.s_l[2], S.s_l[3], S.s_l[4], S.s_l[5], S.s_l[6], S.s_l[7], S.s_l[8], S.s_l[9]}, page == 5);
     vis({S.t_list, S.t_play, S.t_stop, S.t_export, S.t_replace, S.t_reset, S.t_info}, page == 6);
+    vis({S.f_font, S.f_list, S.f_canvas, S.f_sample, S.f_info}, page == 7);
     if (page != 5) scene_stop();
     if (page != 6) PlaySoundW(nullptr, nullptr, 0);
 }
@@ -831,6 +967,12 @@ void layout() {
         MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
         MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
         MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 7) {
+        MoveWindow(S.f_font, 4, top, 220, 200, TRUE);
+        MoveWindow(S.f_list, 4, top + 28, 220, ah - 28, TRUE);
+        MoveWindow(S.f_sample, 234, top, W - 240, 60, TRUE);
+        MoveWindow(S.f_canvas, 234, top + 70, 24 * kFontZoom + 2, 16 * kFontZoom + 2, TRUE);
+        MoveWindow(S.f_info, 234, top + 70 + 16 * kFontZoom + 12, W - 240, 80, TRUE);
     } else if (page == 6) {
         MoveWindow(S.t_list, 4, top, W - 8, 200, TRUE);
         MoveWindow(S.t_play, 4, top + 210, 110, 28, TRUE);
@@ -913,6 +1055,10 @@ bool save_all() {
         ok = S.sn->save() && ok;
         msg += S.sn->status() + "  ";
     }
+    if (S.fnt && S.fnt->dirty()) {
+        ok = S.fnt->save() && ok;
+        msg += S.fnt->status() + "  ";
+    }
     set_status(msg.empty() ? "Nichts zu speichern" : msg);
     update_title();
     if (!ok) MessageBoxW(S.main, widen(msg).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
@@ -950,6 +1096,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (id >= B_EXPORT && id <= B_RESET) bilder_command(id);
         else if (id == W_IMPORT || id == W_RESET) wappen_command(id);
         else if (id >= T_PLAY && id <= T_RESET) sound_command(id);
+        else if (id == F_FONT && code == CBN_SELCHANGE) font_select_font();
         else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
         return 0;
     }
@@ -997,6 +1144,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
                 } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
                     t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.f_list && S.fnt && S.fnt->count() && r < size_t(BmpFontDoc::kGlyphs)) {
+                    const int ch = BmpFontDoc::kFirst + int(r);
+                    t = c == 0 ? widen(BmpFontDoc::char_label(ch)) : c == 1 ? std::to_wstring(ch) : std::to_wstring(S.fnt->width(font_index(), ch)) + (S.fnt->glyph_editable(font_index(), ch) ? L"" : L" (fest)");
                 } else if (nm->hwndFrom == S.t_list && S.sn && r < S.sn->count()) {
                     wchar_t b[32];
                     if (c == 0) t = widen(S.sn->name(r)) + (S.sn->changed(r) ? L" *" : L"");
@@ -1041,6 +1191,10 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.b_list) {
                     S.b_sel = lv->iItem;
                     bilder_preview();
+                } else if (nm->hwndFrom == S.f_list) {
+                    S.f_ch = BmpFontDoc::kFirst + lv->iItem;
+                    InvalidateRect(S.f_canvas, nullptr, TRUE);
+                    font_info();
                 } else if (nm->hwndFrom == S.t_list) {
                     S.t_sel = lv->iItem;
                     sound_update();
@@ -1119,6 +1273,14 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     wc.hCursor = LoadCursor(nullptr, IDC_HAND);
     wc.lpszClassName = L"EddiBmpSheet";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = font_canvas_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
+    wc.lpszClassName = L"EddiBmpFontCanvas";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = font_sample_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"EddiBmpFontSample";
+    RegisterClassExW(&wc);
 
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
     AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
@@ -1131,7 +1293,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1196,6 +1358,19 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
     S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
     ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
+    // fonts
+    S.fnt = std::make_unique<BmpFontDoc>(folder);
+    S.fnt->load();
+    S.f_font = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, F_FONT);
+    for (size_t i = 0; i < S.fnt->count(); ++i) {
+        const std::wstring n = widen(S.fnt->name(i)) + L" (" + std::to_wstring(S.fnt->height(i)) + L" Pixel hoch)";
+        SendMessageW(S.f_font, CB_ADDSTRING, 0, LPARAM(n.c_str()));
+    }
+    SendMessageW(S.f_font, CB_SETCURSEL, 1, 0);   // flow: the main font of the game
+    S.f_list = make_list(F_LIST, {{L"Zeichen", 110}, {L"Code", 50}, {L"Breite", 70}});
+    S.f_canvas = make(L"EddiBmpFontCanvas", L"", WS_BORDER, F_CANVAS);
+    S.f_sample = make(L"EddiBmpFontSample", L"", WS_BORDER, F_SAMPLE);
+    S.f_info = make(L"STATIC", L"", SS_LEFT, F_INFO);
     // sounds
     S.sn = std::make_unique<BmpSoundDoc>(folder);
     S.sn->load();
@@ -1249,6 +1424,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     if (S.mana_ok) select_row(S.w_list, 0);
     if (S.sc->count()) select_row(S.s_list, 0);
     if (S.sn->count()) select_row(S.t_list, 0);
+    font_select_font();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (TranslateAcceleratorW(S.main, accel, &msg)) continue;

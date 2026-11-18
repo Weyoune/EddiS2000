@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "editor/bmp_docs.hpp"
+#include "editor/bmp_font_doc.hpp"
 #include "editor/bmp_scene_doc.hpp"
 #include "editor/bmp_sound_doc.hpp"
 #include "formats/bmp_pic.hpp"
@@ -119,6 +120,40 @@ int main(int argc, char** argv) {
             sd2.reset(0);
             CHECK(!sd2.changed(0));
         }
+    }
+    // fonts compiled into the EXEPACK-compressed BMP.EXE: unpack, read, patch a glyph bit in the packed file
+    if (fs::exists(fs::path(argv[1]) / "BMP.EXE")) {
+        fs::copy_file(fs::path(argv[1]) / "BMP.EXE", tmp / "BMP.EXE");
+        const auto exe_before = em::read_file(tmp / "BMP.EXE");
+        eddi::BmpFontDoc fd(tmp);
+        CHECK(fd.load() && fd.count() == 3);
+        CHECK(fd.name(0) == "micro4" && fd.name(1) == "flow" && fd.name(2) == "newbold" && fd.height(0) == 6 && fd.height(1) == 8 && fd.height(2) == 16);
+        size_t editable[3] = {0, 0, 0};
+        for (size_t f = 0; f < 3; ++f)
+            for (int c = 0x20; c <= 0x7e; ++c) editable[f] += fd.glyph_editable(f, c);
+        std::printf("   fonts: editable glyphs micro4 %zu, flow %zu, newbold %zu of 95; width of A: %d %d %d\n", editable[0], editable[1], editable[2], fd.width(0, 'A'), fd.width(1, 'A'), fd.width(2, 'A'));
+        CHECK(fd.width(1, 'A') > 2 && fd.width(1, 'A') <= 8 && editable[1] > 40);
+        // flip one pixel of an editable glyph of the flow font
+        int ch = 'A';
+        while (!fd.glyph_editable(1, ch) && ch < 0x7e) ++ch;
+        const bool was = fd.pixel(1, ch, 0, 0);
+        CHECK(fd.set_pixel(1, ch, 0, 0, !was) && fd.pixel(1, ch, 0, 0) == !was && fd.dirty());
+        CHECK(fd.save() && !fd.dirty() && fs::exists(tmp / "BMP.EXE.bak"));
+        const auto exe_after = em::read_file(tmp / "BMP.EXE");
+        size_t diff = 0;
+        for (size_t i = 0; i < exe_before.size(); ++i) diff += exe_before[i] != exe_after[i];
+        CHECK(exe_after.size() == exe_before.size() && diff >= 1 && diff <= 1);
+        eddi::BmpFontDoc fe(tmp);
+        CHECK(fe.load() && fe.pixel(1, ch, 0, 0) == !was);
+        // a glyph that lives in a fill run cannot be edited
+        for (size_t f = 0; f < 3; ++f)
+            for (int c = 0x20; c <= 0x7e; ++c)
+                if (!fe.glyph_editable(f, c) && fe.width(f, c) > 0) {
+                    const bool before = fe.pixel(f, c, 0, 0);
+                    CHECK(!fe.set_pixel(f, c, 0, 0, !before) && fe.pixel(f, c, 0, 0) == before);
+                    f = 3;
+                    break;
+                }
     }
     // sounds: DIGI.VOC slots and the CMF music
     if (fs::exists(fs::path(argv[1]) / "SOUND" / "DIGI.VOC")) {

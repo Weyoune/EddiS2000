@@ -21,6 +21,7 @@
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/eddi_texts.hpp"
+#include "editor/ui_shell.hpp"
 #include "editor/wic_util.hpp"
 
 #pragma comment(lib, "comctl32.lib")
@@ -44,29 +45,14 @@ enum {
     X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
     Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER,
     Z_FILE = 4090, Z_LIST, Z_CANVAS, Z_COLOR, Z_EXPORT, Z_IMPORT, Z_RESET, Z_INFO, Z_SAMPLE,
-    IDM_SAVE = 4100, IDM_EXIT,
+    
 };
 
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n), 0);
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
-    return w;
-}
-std::string narrow(const std::wstring& w) {
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n), 0);
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-std::wstring get_text(HWND e) {
-    int n = GetWindowTextLengthW(e);
-    std::wstring s(size_t(n) + 1, 0);
-    GetWindowTextW(e, s.data(), n + 1);
-    s.resize(size_t(n));
-    return s;
+Shell G;   // the common window frame (menu, toolbar, tabs, status bar)
+
+HBRUSH dark_brush() {
+    static HBRUSH b = CreateSolidBrush(kPanelDark);   // the dark picture background of the OpenEM editor
+    return b;
 }
 
 const wchar_t* kPos[] = {L"Torwart", L"Abwehr", L"Mittelfeld", L"Sturm"};
@@ -126,15 +112,11 @@ struct State {
 };
 State S;
 
-void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
+void set_status(const std::string& s) { G.set_status(s); }
 
 bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || (S.all && S.all->dirty()) || (S.fnt && S.fnt->dirty()) || texts_dirty(); }
 
-void update_title() {
-    std::wstring t = std::wstring(L"EddiS2000 - ") + (S.bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98");
-    if (any_dirty()) t += L" *";
-    SetWindowTextW(S.main, t.c_str());
-}
+void update_title() { G.refresh(); }
 
 HWND make(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
     HWND h = CreateWindowExW(0, cls, text, WS_CHILD | style, 0, 0, 10, 10, S.main, HMENU(INT_PTR(id)), S.inst, nullptr);
@@ -498,16 +480,7 @@ LRESULT CALLBACK swatch_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
-    wchar_t file[MAX_PATH];
-    wcsncpy_s(file, name.c_str(), _TRUNCATE);
-    OPENFILENAMEW o{sizeof o};
-    o.hwndOwner = S.main;
-    o.lpstrFilter = filter;
-    o.lpstrFile = file;
-    o.nMaxFile = MAX_PATH;
-    o.lpstrDefExt = defext;
-    o.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(file) : std::wstring();
+    return eddi::ui::file_dialog(S.main, save, filter, defext, name);
 }
 
 // ---- sounds page (WAV files) ---------------------------------------------------------------------------------
@@ -568,7 +541,7 @@ LRESULT CALLBACK pic_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (!S.x_bgra.empty()) {
             BITMAPINFO bi{};
             bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -628,7 +601,7 @@ LRESULT CALLBACK pic2_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (!S.y_bgra.empty()) {
             BITMAPINFO bi{};
             bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -735,7 +708,7 @@ LRESULT CALLBACK glyph_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (S.fnt && S.fnt->count() && S.z_ch >= 0) {
             const size_t f = fnt_file();
             const int gw = S.fnt->glyph_w(f, S.z_ch), gh = S.fnt->height(f), gx0 = S.fnt->glyph_x(f, S.z_ch);
@@ -790,7 +763,7 @@ LRESULT CALLBACK sample_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (S.fnt && S.fnt->count()) {
             const size_t f = fnt_file();
             const int sh = S.fnt->height(f), z = 2;
@@ -895,14 +868,11 @@ void show_page(int page) {
 }
 
 void layout() {
-    RECT rc;
-    GetClientRect(S.main, &rc);
-    int W = rc.right, H = rc.bottom, sh = 22, top = 30;
-    MoveWindow(S.status, 0, H - sh, W, sh, TRUE);
-    MoveWindow(S.tab, 0, 0, W, 26, TRUE);
-    int page = TabCtrl_GetCurSel(S.tab);
+    const RECT rc = G.content();   // below the toolbar and tabs, above the status bar
+    int W = rc.right, top = rc.top + 4;
+    int page = G.page();
     show_page(page);
-    int ah = H - sh - top - 4;
+    int ah = rc.bottom - top - 4;
     if (page == 0) {
         MoveWindow(S.n_table, 4, top, 200, 200, TRUE);
         MoveWindow(S.n_league, 212, top, 260, 300, TRUE);
@@ -1031,23 +1001,13 @@ bool save_all() {
     return ok;
 }
 
-bool confirm_close() {
-    if (!any_dirty()) return true;
-    int r = MessageBoxW(S.main, L"Es gibt ungespeicherte Änderungen. Speichern?", L"EddiS2000", MB_YESNOCANCEL | MB_ICONQUESTION);
-    if (r == IDCANCEL) return false;
-    if (r == IDYES) return save_all();
-    return true;
-}
 
 LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
-    case WM_SIZE: if (S.tab) layout(); return 0;
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         if (texts_command(id, code)) return 0;
-        if (id == IDM_SAVE) save_all();
-        else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
-        else if ((id == N_TABLE || id == N_LEAGUE) && code == CBN_SELCHANGE) rebuild_names();
+        if ((id == N_TABLE || id == N_LEAGUE) && code == CBN_SELCHANGE) rebuild_names();
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
@@ -1110,14 +1070,6 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
         { LRESULT res = 0; if (texts_notify(nm, l, res)) return res; }
-        if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) {
-            layout();
-            int page = TabCtrl_GetCurSel(S.tab);
-            if (page == 0) rebuild_names();
-            if (page == 1) rebuild_players();
-            if (page == 5) wav_rebuild();
-            return 0;
-        }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
             if (di->item.mask & LVIF_TEXT) {
@@ -1201,22 +1153,15 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_CLOSE:
-        if (!confirm_close()) return 0;
-        DestroyWindow(h);
-        return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
 
-LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    try {
-        return wndproc_impl(h, m, w, l);
-    } catch (const std::exception& e) {
-        if (S.status) set_status(std::string("Fehler: ") + e.what());
-        return 0;
-    }
+// the shell asks for every message it does not handle itself; messages the page code ignores fall through to DefWindowProc there
+bool on_message(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& result) {
+    if (m != WM_COMMAND && m != WM_NOTIFY && m != WM_HSCROLL && m != WM_VSCROLL && m != WM_TIMER && m != WM_DRAWITEM) return false;
+    result = wndproc_impl(h, m, w, l);
+    return true;
 }
 
 } // namespace
@@ -1239,11 +1184,8 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
 
     WNDCLASSEXW wc{sizeof wc};
     wc.hInstance = inst;
-    wc.lpfnWndProc = wndproc;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-    wc.lpszClassName = L"EddiBm98Main";
-    RegisterClassExW(&wc);
     wc.lpfnWndProc = canvas_proc;
     wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
     wc.lpszClassName = L"EddiBm98Canvas";
@@ -1265,24 +1207,32 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     wc.lpszClassName = L"EddiBm98Swatch";
     RegisterClassExW(&wc);
 
-    HMENU bar = CreateMenu(), file = CreatePopupMenu();
-    AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
-    AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(file, MF_STRING, IDM_EXIT, L"&Beenden");
-    AppendMenuW(bar, MF_POPUP, UINT_PTR(file), L"&Datei");
-
-    S.main = CreateWindowExW(0, L"EddiBm98Main", L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1150, 780, nullptr, bar, inst, nullptr);
-    S.font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
-    SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
-    int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften"}) {
-        TCITEMW it{};
-        it.mask = TCIF_TEXT;
-        it.pszText = const_cast<wchar_t*>(t);
-        TabCtrl_InsertItem(S.tab, n++, &it);
-    }
-    S.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, S.main, HMENU(INT_PTR(IDC_STATUS)), inst, nullptr);
+    // the common frame: menu, toolbar, tabs and status bar are the same in every EddiS2000 window
+    Options opt;
+    opt.window_class = L"EddiBm98Main";
+    opt.title = L"EddiS2000";
+    opt.game = is_bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98";
+    opt.pages = {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften"};
+    Hooks hk;
+    hk.layout = [] { layout(); };
+    hk.page_changed = [](int page) {
+        if (page == 0) rebuild_names();
+        if (page == 1) rebuild_players();
+        if (page == 5) wav_rebuild();
+    };
+    hk.message = on_message;
+    hk.dirty = [] { return any_dirty(); };
+    hk.save = [] { return save_all(); };
+    // undo of the picture page (GFX.BIN) is available in the menu and toolbar while that page is shown
+    hk.can_undo = [] { return G.page() == 3 && S.gfx_ok && S.gfx->can_undo(); };
+    hk.can_redo = [] { return G.page() == 3 && S.gfx_ok && S.gfx->can_redo(); };
+    hk.undo = [] { SendMessageW(S.main, WM_COMMAND, G_UNDO, 0); };
+    hk.redo = [] { SendMessageW(S.main, WM_COMMAND, G_REDO, 0); };
+    if (!G.create(inst, opt, hk)) return 1;
+    S.main = G.main;
+    S.tab = G.tab;
+    S.status = G.status;
+    S.font = G.font;
 
     // names
     S.n_table = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, N_TABLE);
@@ -1421,21 +1371,10 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     rebuild_names();
     rebuild_players();
 
-    ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};
-    HACCEL accel = CreateAcceleratorTableW(acc, 1);
     layout();
     update_title();
     set_status(S.db_ok ? S.db->status() : "M3D.MAN konnte nicht gelesen werden: " + S.db->status());
-    ShowWindow(S.main, show_cmd);
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (TranslateAcceleratorW(S.main, accel, &msg)) continue;
-        if (!IsDialogMessageW(S.main, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    return int(msg.wParam);
+    return G.run(show_cmd);
 }
 
 } // namespace eddi::ui

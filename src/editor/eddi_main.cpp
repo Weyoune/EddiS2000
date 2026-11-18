@@ -29,6 +29,7 @@
 #include "editor/eddi_desktop.hpp"
 #include "editor/eddi_fonts.hpp"
 #include "editor/eddi_texts.hpp"
+#include "editor/ui_shell.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -127,7 +128,9 @@ struct App {
     std::wstring buf;
 };
 
-void set_status(const std::string& s) { SetWindowTextW(g->status, widen(s).c_str()); }
+ui::Shell G;   // the common window frame (menu, toolbar, tabs, status bar)
+
+void set_status(const std::string& s) { G.set_status(s); }
 
 HWND make(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
     HWND h = CreateWindowExW(0, cls, text, WS_CHILD | style, 0, 0, 10, 10, g->main, HMENU(INT_PTR(id)), g->inst, nullptr);
@@ -157,11 +160,7 @@ std::wstring get_text(HWND e) {
 
 bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty() || ui::desktop_dirty() || ui::crest_dirty() || ui::fonts_dirty() || ui::texts_dirty(); }
 
-void update_title() {
-    std::wstring t = L"EddiS2000 - " + widen(g->game.name);
-    if (any_dirty()) t += L" *";
-    SetWindowTextW(g->main, t.c_str());
-}
+void update_title() { G.refresh(); }
 
 void show(const std::vector<HWND>& v, bool on) {
     for (HWND h : v) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
@@ -487,11 +486,9 @@ void show_page_controls(int page) {
 }
 
 void layout() {
-    RECT rc;
-    GetClientRect(g->main, &rc);
-    int W = rc.right, H = rc.bottom, sh = 22, top = 30;
-    MoveWindow(g->status, 0, H - sh, W, sh, TRUE);
-    MoveWindow(g->tab, 0, 0, W, 26, TRUE);
+    const RECT rc = G.content();   // below the toolbar and tabs, above the status bar
+    const int sh = 22;             // the page code below measures from the bottom edge of the window: H - sh is the bottom of the page area
+    int W = rc.right, H = rc.bottom + sh, top = rc.top + 4;
     int page = TabCtrl_GetCurSel(g->tab);
     show_page_controls(page);
     const std::string& pid_ = page_id(page);
@@ -561,18 +558,9 @@ void switch_page() {
 
 // ---- Setup --------------------------------------------------------------------------------------
 void create_controls() {
-    g->font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    g->tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, g->main, HMENU(INT_PTR(IDC_TAB)), g->inst, nullptr);
-    SendMessageW(g->tab, WM_SETFONT, WPARAM(g->font), TRUE);
-    int n = 0;
-    for (auto& p : g->game.pages) {
-        std::wstring t = widen(p.title);
-        TCITEMW it{};
-        it.mask = TCIF_TEXT;
-        it.pszText = t.data();
-        TabCtrl_InsertItem(g->tab, n++, &it);
-    }
-    g->status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, g->main, HMENU(INT_PTR(IDC_STATUS)), g->inst, nullptr);
+    g->font = G.font;   // the frame (window, toolbar, tabs, status bar) already exists
+    g->tab = G.tab;
+    g->status = G.status;
 
     // Vereine
     g->clubs = make_list(IDC_CLUBS, {{L"Nr", 50}, {L"Verein", 280}, {L"Kurzname", 120}, {L"Trikot", 60}, {L"Spieler", 60}, {L"Liga", 140}});
@@ -744,7 +732,6 @@ void revert_all() {
 
 LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
-    case WM_SIZE: if (g && g->tab) layout(); return 0;
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         if (ui::assets_command(id, code)) return 0;
@@ -753,10 +740,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ui::crest_command(id, code)) return 0;
         if (ui::fonts_command(id, code)) return 0;
         if (ui::texts_command(id, code)) return 0;
-        if (id == IDM_SAVE) save_now();
-        else if (id == IDM_REVERT) revert_all();
-        else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
-        else if (id == IDM_OPENSAVE || id == IDC_SG_OPEN) choose_save();
+        if (id == IDM_OPENSAVE || id == IDC_SG_OPEN) choose_save();
         else if (id == IDC_APPLY_CLUB) apply_club();
         else if (id == IDC_SG_APPLY) apply_manager();
         else if (id == IDC_N_APPLY) apply_name();
@@ -787,7 +771,6 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         { LRESULT res = 0; if (ui::savepages_notify(nm, l, res)) return res; }
         { LRESULT res = 0; if (ui::desktop_notify(nm, l, res)) return res; }
         { LRESULT res = 0; if (ui::texts_notify(nm, l, res)) return res; }
-        if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) { switch_page(); return 0; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
             if (di->item.mask & LVIF_TEXT) {
@@ -807,26 +790,24 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_CLOSE:
-        if (!confirm_discard()) return 0;
-        DestroyWindow(h);
-        return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
 
+// The shell handles menu, toolbar, tabs and closing; every other message comes here.
 // Exceptions must never leave a window procedure (Windows would kill the program): show them in the status line.
-LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+bool on_message(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& result) {
+    if (m != WM_COMMAND && m != WM_NOTIFY && m != WM_HSCROLL && m != WM_VSCROLL && m != WM_TIMER && m != WM_DRAWITEM) return false;
     try {
-        return wndproc_impl(h, m, w, l);
+        result = wndproc_impl(h, m, w, l);
     } catch (const std::exception& e) {
         if (g && g->status) set_status(std::string("Fehler: ") + e.what());
         if (const wchar_t* t = _wgetenv(L"EDDI_LOG")) {
             if (FILE* f = _wfopen(t, L"a")) { fprintf(f, "%s\n", e.what()); fclose(f); }
         }
-        return 0;
+        result = 0;
     }
+    return true;
 }
 
 fs::path pick_folder() {
@@ -891,23 +872,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         return 1;
     }
 
-    WNDCLASSEXW wc{sizeof wc};
-    wc.hInstance = inst;
-    wc.lpfnWndProc = wndproc;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-    wc.lpszClassName = L"EddiS2000Main";
-    RegisterClassExW(&wc);
-
-    HMENU bar = CreateMenu(), file = CreatePopupMenu();
-    AppendMenuW(file, MF_STRING, IDM_OPENSAVE, L"&Savegame öffnen…");
-    AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
-    AppendMenuW(file, MF_STRING, IDM_REVERT, L"Änderungen &verwerfen");
-    AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(file, MF_STRING, IDM_EXIT, L"&Beenden");
-    AppendMenuW(bar, MF_POPUP, UINT_PTR(file), L"&Datei");
-
-    g->main = CreateWindowExW(0, wc.lpszClassName, L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 760, nullptr, bar, inst, nullptr);
+    // the common frame: menu, toolbar, tabs and status bar are the same in every EddiS2000 window
+    ui::Options opt;
+    opt.window_class = L"EddiS2000Main";
+    opt.title = L"EddiS2000";
+    opt.game = widen(g->game.name);
+    for (auto& p : g->game.pages) opt.pages.push_back(widen(p.title));
+    opt.menu_items.push_back({IDM_OPENSAVE, L"&Savegame öffnen…", 0});
+    opt.width = 1180;
+    opt.height = 780;
+    ui::Hooks hk;
+    hk.layout = [] { layout(); };
+    hk.page_changed = [](int) {
+        const int page = TabCtrl_GetCurSel(g->tab);
+        if (page_id(page) == "players") rebuild_players(g->pp[0]);
+        if (page_id(page) == "names") rebuild_names();
+    };
+    hk.message = on_message;
+    hk.dirty = [] { return any_dirty(); };
+    hk.save = [] { return save_now(); };
+    hk.discard = [] { revert_all(); };
+    if (!G.create(inst, opt, hk)) return 1;
+    g->main = G.main;
     create_controls();
     {
         ui::AssetHost host;
@@ -979,21 +965,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         ui::crest_add_panel(save_crests);
     }
     if (!save_arg.empty()) open_save(save_arg);
-    ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};
-    HACCEL accel = CreateAcceleratorTableW(acc, 1);
     if (start_page > 0 && start_page < TabCtrl_GetItemCount(g->tab)) TabCtrl_SetCurSel(g->tab, start_page);
     switch_page();
     set_status(g->db->status());
     update_title();
-    ShowWindow(g->main, show_cmd);
-
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (TranslateAcceleratorW(g->main, accel, &msg)) continue;
-        if (!IsDialogMessageW(g->main, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    return int(msg.wParam);
+    return G.run(show_cmd);
 }

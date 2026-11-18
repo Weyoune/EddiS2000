@@ -54,6 +54,24 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
   die deutschen Nummern. Bilder, Palette, Töne, Schriften, Wappen und Schreibtisch nutzen dieselben Dateien wie BMH, wurden aber
   an FLTD nicht einzeln getestet. Test: `fltd_tests <Ordner>` (`-DFLTD_DATA=<Ordner>`).
 
+
+## Einheitliche Oberfläche
+
+Alle Fenster (BMH/FLTD, BM97/98, BMP) haben denselben Rahmen wie der Eishockey-Manager-Editor
+(`src/editor/ui_shell.*`):
+
+- **Menü** Datei (Speichern, Beenden, bei BMH „Savegame öffnen…“), Bearbeiten (Rückgängig/Wiederholen, nur wo das
+  Fenster sie kennt: BM98 auf der Seite „Bilder“), Ansicht (Vergrößern/Verkleinern, nächste/vorherige Seite), Hilfe
+  (Anleitung = diese Datei, Info).
+- **Werkzeugleiste** mit Rückgängig, Wiederholen und Speichern; Speichern ist nur aktiv, wenn es etwas zu speichern gibt.
+- **Seitenreiter** gleich breit (höchstens 120 Pixel), passen immer ins Fenster.
+- **Statusleiste** zweigeteilt (Meldung | Zusatzinfo), Titelzeile mit `*` bei ungespeicherten Änderungen.
+- **Tastatur:** Strg+S speichern, Strg+Z/Strg+Y rückgängig/wiederholen, F1 Anleitung, Strg+Tab nächste Seite.
+  Die Tasten + und - sowie Strg+Z/Y gehen nicht verloren, wenn gerade in einem Eingabefeld getippt wird.
+- **Beenden** fragt bei ungespeicherten Änderungen nach (Speichern / Verwerfen / Abbrechen).
+- Bildflächen sind wie im EM-Editor dunkelgrau hinterlegt.
+
+Getestet nur per Screenshot und Unit-Tests, nicht im echten Spiel.
 ## Aufbau
 
 - `src/core`: Spielerkennung (`game_module`), sicheres Schreiben (`safe_write`).

@@ -18,6 +18,7 @@
 #include "editor/bmp_font_doc.hpp"
 #include "editor/bmp_scene_doc.hpp"
 #include "editor/bmp_sound_doc.hpp"
+#include "editor/ui_shell.hpp"
 #include "editor/wic_util.hpp"
 #include "formats/bmp_cmf.hpp"
 
@@ -47,35 +48,11 @@ enum {
     G_MODE = 5400, G_SUB, G_LIST, G_APPLY, G_INFO,
     G_EDIT0 = 5410, G_LBL0 = 5440,   // up to 24 edit fields (5410..5433) with labels (5440..5463)
     S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
-    IDM_SAVE = 5100, IDM_EXIT,
 };
 
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n), 0);
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
-    return w;
-}
-std::string narrow(const std::wstring& w) {
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n), 0);
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-std::wstring get_text(HWND e) {
-    int n = GetWindowTextLengthW(e);
-    std::wstring s(size_t(n) + 1, 0);
-    GetWindowTextW(e, s.data(), n + 1);
-    s.resize(size_t(n));
-    return s;
-}
-int get_int(HWND e, int def = -1) {
-    std::wstring s = get_text(e);
-    wchar_t* end = nullptr;
-    long v = wcstol(s.c_str(), &end, 10);
-    return s.empty() || *end ? def : int(v);
+HBRUSH dark_brush() {
+    static HBRUSH b = CreateSolidBrush(kPanelDark);   // the dark picture background of the OpenEM editor
+    return b;
 }
 
 struct State {
@@ -136,27 +113,16 @@ struct State {
 };
 State S;
 
-void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
+Shell G;   // the common window frame (menu, toolbar, tabs, status bar)
+
+void set_status(const std::string& s) { G.set_status(s); }
 bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()) || (S.sn && S.sn->dirty()) || (S.fnt && S.fnt->dirty()); }
 
 std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
-    wchar_t file[MAX_PATH];
-    wcsncpy_s(file, name.c_str(), _TRUNCATE);
-    OPENFILENAMEW o{sizeof o};
-    o.hwndOwner = S.main;
-    o.lpstrFilter = filter;
-    o.lpstrFile = file;
-    o.nMaxFile = MAX_PATH;
-    o.lpstrDefExt = defext;
-    o.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(file) : std::wstring();
+    return eddi::ui::file_dialog(S.main, save, filter, defext, name);
 }
 
-void update_title() {
-    std::wstring t = L"EddiS2000 - Bundesliga Manager Professional";
-    if (any_dirty()) t += L" *";
-    SetWindowTextW(S.main, t.c_str());
-}
+void update_title() { G.refresh(); }
 
 HWND make(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
     HWND h = CreateWindowExW(0, cls, text, WS_CHILD | style, 0, 0, 10, 10, S.main, HMENU(INT_PTR(id)), S.inst, nullptr);
@@ -337,17 +303,6 @@ void sv_apply() {
 
 // ---- pictures and crests -------------------------------------------------------------------------------------------
 
-void paint_bgra(HDC dc, const std::vector<uint8_t>& px, int w, int h, int zoom) {
-    if (px.empty()) return;
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    StretchDIBits(dc, 0, 0, w * zoom, h * zoom, 0, 0, w, h, px.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
-}
 
 LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT) {
@@ -355,7 +310,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (S.bw > 0 && S.bh > 0) paint_bgra(dc, S.b_bgra, S.bw, S.bh, std::max(1, std::min(8, std::min(int(rc.right - 4) / S.bw, int(rc.bottom - 4) / S.bh))));
         EndPaint(h, &ps);
         return 0;
@@ -421,7 +376,7 @@ LRESULT CALLBACK canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         const int pi = crest_pic(S.w_sel);
         if (pi >= 0 && S.pic->readable(size_t(pi))) paint_bgra(dc, S.pic->export_bgra(size_t(pi)), S.pic->width(size_t(pi)), S.pic->height(size_t(pi)), kCrestZoom);
         EndPaint(h, &ps);
@@ -456,7 +411,7 @@ LRESULT CALLBACK swatch_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         const int pi = crest_pic(S.w_sel) >= 0 ? crest_pic(S.w_sel) : (S.pic && S.pic->count() ? 0 : -1);
         if (pi >= 0)
             for (int c = 0; c < 32; ++c) {
@@ -574,7 +529,7 @@ LRESULT CALLBACK scene_canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (scene_ok() && S.pic) {
             const std::vector<uint8_t> canvas = S.sc->render(size_t(S.s_sel), size_t(S.s_frame), *S.pic);
             const int p26 = S.pic->index_of_id(26);
@@ -661,7 +616,7 @@ LRESULT CALLBACK sheet_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (p27 >= 0 && S.pic->readable(size_t(p27))) {
             std::vector<uint8_t> bgra = S.pic->export_bgra(size_t(p27));
             paint_bgra(dc, bgra, S.pic->width(size_t(p27)), S.pic->height(size_t(p27)), kSheetZoom);
@@ -1032,7 +987,7 @@ LRESULT CALLBACK font_canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (S.fnt && S.fnt->count() && S.f_ch >= 0) {
             const size_t f = font_index();
             const int gw = S.fnt->width(f, S.f_ch), gh = S.fnt->height(f);
@@ -1089,7 +1044,7 @@ LRESULT CALLBACK font_sample_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &rc, dark_brush());
         if (S.fnt && S.fnt->count()) {
             const size_t f = font_index();
             const int gh = S.fnt->height(f), z = 2;
@@ -1165,14 +1120,11 @@ void show_page(int page) {
 }
 
 void layout() {
-    RECT rc;
-    GetClientRect(S.main, &rc);
-    const int W = rc.right, H = rc.bottom, sh = 22, top = 30;
-    MoveWindow(S.status, 0, H - sh, W, sh, TRUE);
-    MoveWindow(S.tab, 0, 0, W, 26, TRUE);
-    const int page = TabCtrl_GetCurSel(S.tab);
+    const RECT rc = G.content();   // below the toolbar and tabs, above the status bar
+    const int W = rc.right, top = rc.top + 4;
+    const int page = G.page();
     show_page(page);
-    const int ah = H - sh - top - 4;
+    const int ah = rc.bottom - top - 4;
     if (page == 0) {
         MoveWindow(S.c_league, 4, top, 260, 200, TRUE);
         MoveWindow(S.c_list, 4, top + 30, W - 8, std::max(100, ah - 30 - 70), TRUE);
@@ -1344,16 +1296,11 @@ bool confirm_close() {
     return r != IDYES || save_all();
 }
 
-LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
-    switch (m) {
-    case WM_SIZE:
-        if (S.tab) layout();
-        return 0;
-    case WM_COMMAND: {
-        const int id = LOWORD(w), code = HIWORD(w);
-        if (id == IDM_SAVE) save_all();
-        else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
-        else if (id == C_LEAGUE && code == CBN_SELCHANGE) clubs_rebuild();
+// WM_COMMAND of the page controls (the common menu and toolbar commands are handled by the shell)
+bool on_command(WPARAM w) {
+    const int id = LOWORD(w), code = HIWORD(w);
+    {
+        if (id == C_LEAGUE && code == CBN_SELCHANGE) clubs_rebuild();
         else if (id == C_APPLY) clubs_apply();
         else if (id == P_CLUB && code == CBN_SELCHANGE) players_rebuild();
         else if (id == P_APPLY) players_apply();
@@ -1373,15 +1320,21 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == M_APPLYEV || id == M_DELEV || id == M_APPLYTEMPO || id == M_APPLYTRANS || id == M_APPLYINS) music_command(id);
         else if (id == F_FONT && code == CBN_SELCHANGE) font_select_font();
         else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
-        return 0;
+        else return false;
+        return true;
     }
+}
+
+bool on_message(HWND, UINT m, WPARAM w, LPARAM l, LRESULT& result) {
+    result = 0;
+    switch (m) {
     case WM_HSCROLL:
         if (reinterpret_cast<HWND>(l) == S.s_track && scene_ok()) {
             scene_stop();
             S.s_frame = int(SendMessageW(S.s_track, TBM_GETPOS, 0, 0));
             scene_refresh();
         }
-        return 0;
+        return true;
     case WM_TIMER:
         if (w == 1) {
             if (size_t(S.s_frame) + 1 >= scene_frames()) {
@@ -1391,15 +1344,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 scene_refresh();
             }
         }
-        return 0;
-    case WM_NULL: {
-    }
+        return true;
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
-        if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) {
-            layout();
-            return 0;
-        }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
             if (di->item.mask & LVIF_TEXT) {
@@ -1475,7 +1422,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 S.buf = t;
                 di->item.pszText = S.buf.data();
             }
-            return 0;
+            return true;
         }
         if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
@@ -1524,26 +1471,10 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 }
             }
         }
-        return 0;
+        return true;
     }
-    case WM_CLOSE:
-        if (!confirm_close()) return 0;
-        DestroyWindow(h);
-        return 0;
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
     }
-    return DefWindowProcW(h, m, w, l);
-}
-
-LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    try {
-        return wndproc_impl(h, m, w, l);
-    } catch (const std::exception& e) {
-        if (S.status) set_status(std::string("Fehler: ") + e.what());
-        return 0;
-    }
+    return false;
 }
 
 } // namespace
@@ -1558,11 +1489,9 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
 
     WNDCLASSEXW wc{sizeof wc};
     wc.hInstance = inst;
-    wc.lpfnWndProc = wndproc;
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-    wc.lpszClassName = L"EddiBmpMain";
-    RegisterClassExW(&wc);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpfnWndProc = view_proc;
     wc.lpfnWndProc = view_proc;
     wc.lpszClassName = L"EddiBmpView";
     RegisterClassExW(&wc);
@@ -1591,24 +1520,29 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     wc.lpszClassName = L"EddiBmpFontSample";
     RegisterClassExW(&wc);
 
-    HMENU bar = CreateMenu(), file = CreatePopupMenu();
-    AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
-    AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(file, MF_STRING, IDM_EXIT, L"&Beenden");
-    AppendMenuW(bar, MF_POPUP, UINT_PTR(file), L"&Datei");
-
-    S.main = CreateWindowExW(0, L"EddiBmpMain", L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1150, 780, nullptr, bar, inst, nullptr);
-    S.font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
-    SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
-    int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte", L"Musik"}) {
-        TCITEMW it{};
-        it.mask = TCIF_TEXT;
-        it.pszText = const_cast<wchar_t*>(t);
-        TabCtrl_InsertItem(S.tab, n++, &it);
-    }
-    S.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, S.main, HMENU(INT_PTR(IDC_STATUS)), inst, nullptr);
+    // the common frame: menu, toolbar, tabs and status bar are the same in every EddiS2000 window
+    Options opt;
+    opt.window_class = L"EddiBmpMain";
+    opt.title = L"EddiS2000";
+    opt.game = L"Bundesliga Manager Professional";
+    opt.pages = {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte", L"Musik"};
+    Hooks hk;
+    hk.layout = [] { layout(); };
+    hk.page_changed = [](int) { layout(); };
+    hk.message = [](HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
+        if (m == WM_COMMAND && on_command(w)) {
+            r = 0;
+            return true;
+        }
+        return on_message(h, m, w, l, r);
+    };
+    hk.dirty = [] { return any_dirty(); };
+    hk.save = [] { return save_all(); };
+    if (!G.create(inst, opt, hk)) return 1;
+    S.main = G.main;
+    S.tab = G.tab;
+    S.status = G.status;
+    S.font = G.font;
 
     // clubs
     S.c_league = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, C_LEAGUE);
@@ -1755,12 +1689,9 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     clubs_rebuild();
     players_rebuild();
 
-    ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};
-    HACCEL accel = CreateAcceleratorTableW(acc, 1);
     layout();
     update_title();
     set_status(S.mana_ok ? S.mana->status() : "MANA.DAT konnte nicht gelesen werden: " + S.mana->status());
-    ShowWindow(S.main, show_cmd);
     if (S.mana_ok) select_row(S.c_list, 0);
     if (S.pic->count()) select_row(S.b_list, 0);
     if (S.mana_ok) select_row(S.w_list, 0);
@@ -1798,15 +1729,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
             }
         }
     }
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (TranslateAcceleratorW(S.main, accel, &msg)) continue;
-        if (!IsDialogMessageW(S.main, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    return int(msg.wParam);
+    return G.run(show_cmd);
 }
 
 } // namespace eddi::ui

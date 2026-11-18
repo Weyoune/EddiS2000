@@ -35,6 +35,13 @@ add_library(em_editor_lib STATIC
     src/editor/modpack.cpp)
 target_link_libraries(em_editor_lib PUBLIC em_formats)
 
+# EddiS2000 core: game detection and safe writing, shared by all game modules
+add_library(eddi_core STATIC src/core/game_module.cpp src/core/safe_write.cpp)
+target_include_directories(eddi_core PUBLIC src)
+add_executable(eddi_core_tests tests/core_tests.cpp)
+target_link_libraries(eddi_core_tests PRIVATE eddi_core)
+add_test(NAME eddi_core COMMAND eddi_core_tests)
+
 add_executable(em_editor_tests tests/editor_tests.cpp)
 target_link_libraries(em_editor_tests PRIVATE em_editor_lib)
 target_compile_definitions(em_editor_tests PRIVATE EM_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")

@@ -111,6 +111,36 @@ void open_docs(HWND owner) {
     MessageBoxW(owner, L"Die Anleitung (EDDIS2000.md) liegt neben eddis2000.exe, wurde dort aber nicht gefunden.", L"EddiS2000", MB_OK | MB_ICONINFORMATION);
 }
 
+// Undo and redo: a window may give hooks; otherwise the visible, enabled page button "Rückgängig"/"Wiederholen" (pictures, desk, crests) is used.
+HWND page_button(HWND main, const wchar_t* caption) {
+    struct Find { const wchar_t* caption; HWND found; } f{caption, nullptr};
+    EnumChildWindows(main, [](HWND c, LPARAM p) -> BOOL {
+        auto* fd = reinterpret_cast<Find*>(p);
+        wchar_t cls[16] = {}, text[32] = {};
+        GetClassNameW(c, cls, 16);
+        GetWindowTextW(c, text, 32);
+        if (lstrcmpiW(cls, L"Button") == 0 && lstrcmpW(text, fd->caption) == 0 && IsWindowVisible(c)) {
+            fd->found = c;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&f));
+    return f.found;
+}
+bool can_step(const Shell& s, bool undo) {
+    if (undo ? s.hooks.can_undo : s.hooks.can_redo) return (undo ? s.hooks.can_undo : s.hooks.can_redo)();
+    HWND b = page_button(s.main, undo ? L"Rückgängig" : L"Wiederholen");
+    return b && IsWindowEnabled(b);
+}
+void step(Shell& s, bool undo) {
+    if (!can_step(s, undo)) return;
+    if (undo ? s.hooks.undo : s.hooks.redo) {
+        (undo ? s.hooks.undo : s.hooks.redo)();
+        return;
+    }
+    SendMessageW(page_button(s.main, undo ? L"Rückgängig" : L"Wiederholen"), BM_CLICK, 0, 0);
+}
+
 LRESULT CALLBACK shell_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     Shell* s = g_instance.shell;
     if (!s || !s->main) {
@@ -149,11 +179,11 @@ LRESULT CALLBACK shell_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 return 0;
             case CMD_EXIT: SendMessageW(h, WM_CLOSE, 0, 0); return 0;
             case CMD_UNDO:
-                if (s->hooks.undo && s->hooks.can_undo && s->hooks.can_undo()) s->hooks.undo();
+                step(*s, true);
                 s->refresh();
                 return 0;
             case CMD_REDO:
-                if (s->hooks.redo && s->hooks.can_redo && s->hooks.can_redo()) s->hooks.redo();
+                step(*s, false);
                 s->refresh();
                 return 0;
             case CMD_NEXT_TAB: case CMD_PREV_TAB: {
@@ -172,7 +202,31 @@ LRESULT CALLBACK shell_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     s->refresh();
                     return 0;
                 }
-                if (id == CMD_ZOOM_IN || id == CMD_ZOOM_OUT) return 0;  // pages without a zoom ignore it
+                if (id == CMD_ZOOM_IN || id == CMD_ZOOM_OUT) {
+                    // every page with a zoom has a visible drop-down whose items read "Zoom Nx": step it and tell the page as the user would
+                    struct Find { HWND found = nullptr; } f;
+                    EnumChildWindows(h, [](HWND c, LPARAM p) -> BOOL {
+                        wchar_t cls[16] = {};
+                        GetClassNameW(c, cls, 16);
+                        if (lstrcmpiW(cls, L"ComboBox") != 0 || !IsWindowVisible(c)) return TRUE;
+                        const int sel = int(SendMessageW(c, CB_GETCURSEL, 0, 0));
+                        wchar_t t[32] = {};
+                        if (sel >= 0 && SendMessageW(c, CB_GETLBTEXT, sel, reinterpret_cast<LPARAM>(t)) > 0 && wcsncmp(t, L"Zoom ", 5) == 0) {
+                            reinterpret_cast<Find*>(p)->found = c;
+                            return FALSE;
+                        }
+                        return TRUE;
+                    }, reinterpret_cast<LPARAM>(&f));
+                    if (f.found) {
+                        const int sel = int(SendMessageW(f.found, CB_GETCURSEL, 0, 0)), n = int(SendMessageW(f.found, CB_GETCOUNT, 0, 0));
+                        const int next = std::clamp(sel + (id == CMD_ZOOM_IN ? 1 : -1), 0, n - 1);
+                        if (next != sel) {
+                            SendMessageW(f.found, CB_SETCURSEL, next, 0);
+                            SendMessageW(h, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(f.found), CBN_SELCHANGE), reinterpret_cast<LPARAM>(f.found));
+                        }
+                    }
+                    return 0;
+                }
                 break;
             }
             break;
@@ -244,8 +298,8 @@ bool Shell::create(HINSTANCE instance, const Options& opt, Hooks h) {
     if (hooks.discard) add(file, CMD_DISCARD, L"Änderungen &verwerfen");
     AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
     add(file, CMD_EXIT, L"&Beenden\tAlt+F4");
-    if (own[1] && hooks.undo) AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
-    if (hooks.undo) {
+    if (own[1]) AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
+    {
         add(edit, CMD_UNDO, L"&Rückgängig\tStrg+Z");
         add(edit, CMD_REDO, L"&Wiederholen\tStrg+Y");
     }
@@ -258,7 +312,7 @@ bool Shell::create(HINSTANCE instance, const Options& opt, Hooks h) {
     add(help, CMD_DOCS, L"&Anleitung\tF1");
     add(help, CMD_ABOUT, L"&Info");
     AppendMenuW(menu, MF_POPUP, UINT_PTR(file), L"&Datei");
-    if (own[1] || hooks.undo) AppendMenuW(menu, MF_POPUP, UINT_PTR(edit), L"&Bearbeiten");
+    AppendMenuW(menu, MF_POPUP, UINT_PTR(edit), L"&Bearbeiten");
     AppendMenuW(menu, MF_POPUP, UINT_PTR(view), L"&Ansicht");
     AppendMenuW(menu, MF_POPUP, UINT_PTR(help), L"&Hilfe");
 
@@ -282,7 +336,7 @@ bool Shell::create(HINSTANCE instance, const Options& opt, Hooks h) {
     TBBUTTON sep{};
     sep.fsStyle = BTNS_SEP;
     std::vector<TBBUTTON> buttons;
-    if (hooks.undo) {
+    {
         buttons.push_back(btn(CMD_UNDO, L"Rückgängig", BTNS_BUTTON));
         buttons.push_back(btn(CMD_REDO, L"Wiederholen", BTNS_BUTTON));
         buttons.push_back(sep);
@@ -337,7 +391,7 @@ void Shell::refresh() {
     if (!options.game.empty()) t += L" - " + options.game;
     if (dirty) t += L" *";
     SetWindowTextW(main, t.c_str());
-    const bool cu = hooks.can_undo && hooks.can_undo(), cr = hooks.can_redo && hooks.can_redo();
+    const bool cu = can_step(*this, true), cr = can_step(*this, false);
     enable_tool(CMD_SAVE, dirty);
     enable_tool(CMD_UNDO, cu);
     enable_tool(CMD_REDO, cr);

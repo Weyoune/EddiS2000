@@ -61,7 +61,8 @@ Alle Fenster (BMH/FLTD, BM97/98, BMP) haben denselben Rahmen wie der Eishockey-M
 (`src/editor/ui_shell.*`):
 
 - **Menü** Datei (Speichern, Beenden, bei BMH „Savegame öffnen…“), Bearbeiten (Rückgängig/Wiederholen, nur wo das
-  Fenster sie kennt: BM98 auf der Seite „Bilder“), Ansicht (Vergrößern/Verkleinern, nächste/vorherige Seite), Hilfe
+  Seite anbietet, z. B. die Knöpfe „Rückgängig“/„Wiederholen“ der Bildseiten; sonst grau), Ansicht (Vergrößern/Verkleinern
+  schaltet das „Zoom“-Auswahlfeld der Seite weiter, nächste/vorherige Seite), Hilfe
   (Anleitung = diese Datei, Info).
 - **Werkzeugleiste** mit Rückgängig, Wiederholen und Speichern; Speichern ist nur aktiv, wenn es etwas zu speichern gibt.
 - **Seitenreiter** gleich breit (höchstens 120 Pixel), passen immer ins Fenster.

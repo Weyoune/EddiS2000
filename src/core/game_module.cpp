@@ -22,6 +22,8 @@ bool has_dir(const fs::path& dir, const char* name) {
 // copies "BMH.EXE". is_regular_file handles both on Windows, so one spelling is enough.
 bool looks_like_em(const fs::path& d) { return has_file(d, "EM.EXE") && has_dir(d, "KB"); }
 bool looks_like_bmh(const fs::path& d) { return has_file(d, "BMH.EXE") && has_file(d, "M3D.MAN"); }
+bool looks_like_bm98(const fs::path& d) { return has_file(d, "BM98.EXE") && has_file(d, "DATEN/M3D.MAN"); }
+bool looks_like_bm97(const fs::path& d) { return has_file(d, "BM97.EXE") && has_file(d, "DATEN/M3D.MAN"); }
 
 } // namespace
 
@@ -35,6 +37,9 @@ std::vector<PageInfo> pages_for(GameId id) {
         // Stage 2/3 of the plan: database first, savegames next.
         return {{"clubs", "Vereine"}, {"players", "Spieler"}, {"savegame", "Savegame"}, {"table", "Tabelle"}, {"raw", "Rohdaten"}, {"desktop", "Schreibtisch"}, {"names", "Stadien und Schiedsrichter"}, {"texts", "Texte"},
                 {"images", "Bilder"}, {"palette", "Palette"}, {"sounds", "Töne"}, {"fonts", "Schriften"}};
+    case GameId::BundesligaManager98:
+    case GameId::BundesligaManager97:
+        return {{"names", "Namen"}, {"players", "Spieler"}, {"texts", "Texte"}, {"images", "Bilder"}};
     case GameId::None: break;
     }
     return {};
@@ -49,6 +54,12 @@ GameInfo detect_game(const fs::path& folder) {
     } else if (looks_like_bmh(folder)) {
         g.id = GameId::BundesligaManagerHattrick;
         g.name = "Bundesliga Manager Hattrick";
+    } else if (looks_like_bm98(folder)) {
+        g.id = GameId::BundesligaManager98;
+        g.name = "Bundesliga Manager 98";
+    } else if (looks_like_bm97(folder)) {
+        g.id = GameId::BundesligaManager97;
+        g.name = "Bundesliga Manager 97";
     }
     g.pages = pages_for(g.id);
     return g;
@@ -57,7 +68,7 @@ GameInfo detect_game(const fs::path& folder) {
 GameInfo find_game(const fs::path& folder) {
     GameInfo g = detect_game(folder);
     if (g.id != GameId::None) return g;
-    for (const char* sub : {"EM", "BMH", "data"}) {
+    for (const char* sub : {"EM", "BMH", "BM98", "BM97", "data"}) {
         std::error_code ec;
         fs::path p = folder / sub;
         if (!fs::is_directory(p, ec)) continue;

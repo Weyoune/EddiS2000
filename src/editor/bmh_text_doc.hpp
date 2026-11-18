@@ -65,6 +65,7 @@ public:
 private:
     std::filesystem::path folder_;
     TextCodec codec_ = TextCodec::Iso646De;
+    std::filesystem::path path_;   // the file that was loaded
     std::string file_;
     em::Bytes header_;   // 7 bytes
     std::vector<std::string> strings_, original_;

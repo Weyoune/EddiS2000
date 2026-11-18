@@ -22,6 +22,7 @@
 #include "editor/bmh_save_doc.hpp"
 #include "editor/eddi_assets.hpp"
 #include "editor/eddi_savepages.hpp"
+#include "editor/eddi_bm98.hpp"
 #include "editor/eddi_crest.hpp"
 #include "editor/eddi_desktop.hpp"
 #include "editor/eddi_fonts.hpp"
@@ -850,6 +851,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         SetEnvironmentVariableW(L"OPENEM_DATA", g->game.folder.wstring().c_str());
         return em_editor_main(inst, nullptr, nullptr, show_cmd);
     }
+
+    if (g->game.id == eddi::GameId::BundesligaManager98 || g->game.id == eddi::GameId::BundesligaManager97)
+        return ui::bm98_run(inst, g->game.folder, g->game.id == eddi::GameId::BundesligaManager97, show_cmd);
 
     g->db = std::make_unique<BmhDbDoc>(g->game.folder);
     if (!g->db->load()) {

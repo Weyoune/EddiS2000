@@ -16,6 +16,7 @@ bool BmhTextDoc::load() {
     std::error_code ec;
     if (!fs::is_regular_file(p, ec)) p = folder_ / "TEXTE.BLK";
     if (!fs::is_regular_file(p, ec)) p = folder_ / "TEXT" / "TEXTD.BLK";  // BM97/BM98
+    path_ = p;
     try {
         em::Bytes d = em::read_file(p);
         if (d.size() < 8) throw em::FormatError("Datei zu kurz");
@@ -78,14 +79,14 @@ bool BmhTextDoc::save() {
     out[1] = uint8_t(buffer);
     out[2] = uint8_t(buffer >> 8);
     try {
-        if (em::read_file(folder_ / file_) == out) {  // nothing to write
+        if (em::read_file(path_) == out) {  // nothing to write
             original_ = strings_;
             dirty_ = false;
             revision_++;
             status_ = file_ + " unverändert";
             return true;
         }
-        safe_write(folder_ / file_, out);
+        safe_write(path_, out);
     } catch (const std::exception& e) {
         status_ = std::string("Speichern fehlgeschlagen: ") + e.what();
         return false;

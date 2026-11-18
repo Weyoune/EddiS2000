@@ -94,7 +94,7 @@ endif()
 # Windows front end: native Win32 with Common Controls 6. eddis2000.exe also contains the former em_editor
 # (win_main.cpp with wWinMain renamed), so there is no separate em_editor target any more.
 if(WIN32)
-    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/eddi_assets.cpp src/editor/eddi_savepages.cpp src/editor/eddi_desktop.cpp src/editor/eddi_crest.cpp src/editor/eddi_fonts.cpp src/editor/eddi_texts.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
+    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/eddi_assets.cpp src/editor/eddi_savepages.cpp src/editor/eddi_desktop.cpp src/editor/eddi_crest.cpp src/editor/eddi_fonts.cpp src/editor/eddi_texts.cpp src/editor/eddi_bm98.cpp src/editor/wic_util.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
     target_compile_definitions(eddis2000 PRIVATE UNICODE _UNICODE)
     # The Eishockey Manager pages live in win_main.cpp; its entry point is renamed and called by eddi_main.cpp
     set_source_files_properties(src/editor/win_main.cpp PROPERTIES COMPILE_DEFINITIONS "wWinMain=em_editor_main")

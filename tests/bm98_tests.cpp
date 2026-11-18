@@ -70,6 +70,29 @@ int main(int argc, char** argv) {
     CHECK(e.position(5) == d.position(5));
     // everything else is unchanged
     CHECK(e.name(1, 6) == d.name(1, 6) && e.name(0, 4) == d.name(0, 4) && e.players_of(0) == d.players_of(0));
+    // TEXT\TEXTD.BLK: same format as BMH, CP437 style code
+    if (fs::exists(fs::path(argv[1]) / "TEXT" / "TEXTD.BLK")) {
+        fs::create_directories(tmp / "TEXT");
+        fs::copy_file(fs::path(argv[1]) / "TEXT" / "TEXTD.BLK", tmp / "TEXT" / "TEXTD.BLK");
+        auto torig = em::read_file(tmp / "TEXT" / "TEXTD.BLK");
+        eddi::BmhTextDoc t(tmp, eddi::TextCodec::Cp437);
+        CHECK(t.load() && t.file_name() == "TEXTD.BLK" && t.count() == 1382);
+        size_t bad = 0;
+        for (size_t i = 0; i < t.count(); ++i) {
+            std::string back, why;
+            if (!eddi::BmhTextDoc::from_display(t.display(i), back, why, eddi::TextCodec::Cp437) || back != t.bytes(i)) ++bad;
+        }
+        CHECK(bad == 0);
+        CHECK(t.display(0) == "Heim" && t.display(1) == "Ausw\xC3\xA4rts");
+        CHECK(t.save() && em::read_file(tmp / "TEXT" / "TEXTD.BLK") == torig);
+        CHECK(t.set_text(0, "Ger\xC3\xA4t [x] {y} \\\\") && t.bytes(0) == std::string("Ger\x84t [x] {y} \\"));
+        CHECK(t.save() && fs::exists(tmp / "TEXT" / "TEXTD.BLK.bak") && em::read_file(tmp / "TEXT" / "TEXTD.BLK.bak") == torig);
+        eddi::BmhTextDoc u(tmp, eddi::TextCodec::Cp437);
+        CHECK(u.load() && u.bytes(0) == t.bytes(0) && u.bytes(1) == t.bytes(1));
+        auto now = em::read_file(tmp / "TEXT" / "TEXTD.BLK");
+        CHECK(now[0] == 0xAA);
+    }
+
     // GFX.BIN: pictures of the archive, edited in place
     if (fs::exists(fs::path(argv[1]) / "GRAFIK" / "GFX.BIN")) {
         fs::create_directories(tmp / "GRAFIK");

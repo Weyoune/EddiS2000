@@ -210,3 +210,31 @@ Zahl) und danach die Texte mit 0-Byte getrennt (Format: OpenBMH `docs/formats/TE
 - Die Namen, Arten und Hinweise stammen aus dem Textverzeichnis von OpenBMH (`docs/formats/TEXTD_INVENTORY.md`), das sie aus
   dem Programm abgeleitet hat. Die deutschen Bereichsnamen sind eine Deutung dieser Namen, keine Dokumentation des Spiels.
   Spieltexte selbst sind nicht im Editor enthalten. Neu erzeugen: `perl tools/gen_text_hints.pl <textd_inventory.csv> > src/editor/text_hints.inc`.
+
+## Bundesliga Manager 97 / 98
+
+`eddis2000.exe` erkennt den Ordner von **BM98** (`BM98.EXE`, `DATEN\M3D.MAN`) und von **BM97** (`BM97.EXE`) und öffnet ein eigenes
+Fenster. Es gibt dort keine Quellen des Spiels; die Dateiformate stammen aus den Analysen von OpenBM98 (die Datenbank
+von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Bearbeitet wird nur, was entschlüsselt ist:
+
+| Seite | Datei | Inhalt |
+|---|---|---|
+| Namen | `DATEN\M3D.MAN` | Namen der Vereine (419), Schiedsrichter (50), Stadien (168) und der Zusatznamen (168, vermutlich Städte) |
+| Spieler | `DATEN\M3D.MAN` | Name und Position der 2574 Spieler, Verein (Kader nach dem BMH-Schema gelesen, in den Ligen 138 Vereine mit mindestens 11 Spielern) |
+| Texte | `TEXT\TEXTD.BLK` | wie bei BMH (7-Byte-Kopf, 1382 Texte), aber mit der Zeichentabelle von Windows/DOS (ä = 0x84, ö = 0x94, ü = 0x81, ß = 0xE1, Ä = 0x8E, Ö = 0x99, Ü = 0x9A); alle anderen Codes ab 127 stehen als `\xNN`. Es gibt noch keine Hilfe zu den Texten (die Nummern der Hilfe gelten für BMH) |
+| Bilder | `GRAFIK\GFX.BIN` | 969 Bilder (die Tabelle hat Platz für 4000), jedes `Breite x Höhe x 2` Bytes RGB565 ohne Palette und ohne Packen; Zeichnen mit freier Farbwahl (Stift, Füllen, Pipette), PNG speichern und ersetzen |
+
+- Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
+  hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht
+  verstandenen Spielerwörter, Bewertungen und Flags).
+- Namen enthalten das Spiel nur im Zeichensatz oben; andere Zeichen (zum Beispiel „€“) werden abgelehnt. Einzelne Zeichen mit
+  anderen Codes ab 127 im Original zeigt der Editor als „?“; sie bleiben in der Datei, solange der Name nicht bearbeitet wird.
+- `GFX.BIN` ist 51 MB groß. Beim ersten Speichern entsteht eine Sicherungskopie `GFX.BIN.bak` (gleich groß), danach werden nur
+  die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
+  Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
+- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: Wappen (`WAPPEN\*.ALL`, gepackt), Bilder in `GRAFIK\*.IMG`,
+  Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielstände (`SAVE\SPIELn\game.97`, Version V2.80 mit einem anderen Zustandsaufbau
+  als BMH), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
+  (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
+  dieselben, aber ohne Gewähr.
+- Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).

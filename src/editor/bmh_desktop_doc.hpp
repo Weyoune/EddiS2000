@@ -49,6 +49,11 @@ public:
     // Editing (all clamp into the screen). Return false if nothing could change.
     bool set_pos(int index, int x, int y);
     bool set_size(int index, int w, int h);   // drawers only; buttons are always 32 x 25
+    // Icons that are not on the desk lie in a folder (record +13, bits 0..6 = folder 0..2). Moving an icon into a
+    // folder or back changes the child count of the folder drawers, whose size the game derives from it.
+    bool set_location(int index, int location);    // -1 = desk, 0..2 = folder (icons 1..30 only)
+    int folder_count(int folder) const;
+    void set_folder_sizes(const std::array<uint8_t, 13>& widths, const std::array<uint8_t, 13>& heights) { fw_ = widths; fh_ = heights; sizes_ = true; }
     bool set_on_desk(int index, bool on);     // off = removed from the drawing chain, on = added in front
     bool bring_to_front(int index);
     bool send_to_back(int index);
@@ -61,6 +66,9 @@ private:
     uint8_t* rec(int i) { return raw_.data() + i * kDeskRecordSize; }
     const uint8_t* rec(int i) const { return raw_.data() + i * kDeskRecordSize; }
     void relink(const std::vector<int>& order);
+    std::array<uint8_t, 13> fw_{}, fh_{};
+    bool sizes_ = false;
+    void apply_folder_sizes();
 };
 
 // The document: one layout from a file or a savegame slot, with undo/redo and a dirty flag.
@@ -83,6 +91,8 @@ public:
     bool set_pos(int index, int x, int y);
     bool move_group(const std::vector<int>& items, int dx, int dy);
     bool set_size(int index, int w, int h);
+    bool set_location(int index, int location);
+    void set_folder_sizes(const std::array<uint8_t, 13>& widths, const std::array<uint8_t, 13>& heights);
     bool set_on_desk(int index, bool on);
     bool bring_to_front(int index);
     bool send_to_back(int index);
@@ -106,6 +116,8 @@ private:
     std::filesystem::path folder_;
     DeskLayout layout_, original_;
     std::vector<DeskLayout> undo_, redo_;
+    std::array<uint8_t, 13> fw_{}, fh_{};
+    bool sizes_ = false;
     std::string source_, file_;
     BmhSaveDoc* save_ = nullptr;
     int slot_ = -1;

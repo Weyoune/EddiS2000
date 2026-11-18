@@ -113,3 +113,23 @@ Eine `.MEN`-Datei hat 864 Bytes (54 Einträge zu 16 Bytes); Beschreibung: OpenBM
   erscheinen in der Liste ohne Schreibtischplatz.
 - Geschlossene Schubladen sind im Spiel kleiner gezeichnet, hier immer in voller Größe. Die Schubladen-Namen
   sind aus den OpenBMH-Quellen übernommen, unbekannte heißen „Schublade n“.
+
+### Spielvorschau
+
+Das Häkchen „Spielvorschau“ zeichnet den Schreibtisch so, wie das Spiel ihn zeichnet: Schubladen mit dem
+Rahmen aus der Original-Textur (aus `BMH.exe`), Kalender, Konto mit Eintrittspreis, Fanbalken, Porträt,
+Vereinswappen, Manager- und Vereinsname, Automatik-Fächer, Warnlampen und Ordner mit den Symbolen darin.
+Mit einem geöffneten Savegame kommen Name, Verein, Wappen, Kontostand, Festgeld, Fans, Porträt und Eintrittspreis
+des Managers aus dem Spielstand (bei einem Savegame-Schreibtisch der gewählte Manager, sonst Manager 1), sonst
+stehen Beispielwerte da. Das Datum im Kalender, die Platzierung, die Warnlampen und die Namen der Gegner sind
+immer Beispielwerte. Tabellenkurve, „Letzte Spiele“ und „Direkter Vergleich“ zeigen nur Rahmen und Überschrift.
+Die Vorschau ist eine Nachbildung nach den OpenBMH-Quellen, kein Bildschirmfoto des Spiels: Abweichungen im
+Detail sind möglich.
+
+### Ordner
+
+Die Größe der drei Ordner-Schubladen berechnet das Spiel aus der Zahl der Symbole darin (Tabelle in `BMH.exe`);
+Breite und Höhe lassen sich deshalb nicht einstellen. Ein Symbol, das nicht auf dem Schreibtisch liegt, steckt
+in einem Ordner (Datensatz +13, Bits 0-6). Bei den Symbolen wählt man deshalb unter „Ort“ den Schreibtisch oder
+Ordner 1 bis 3; der Editor passt die Größe der Ordner-Schubladen an. Schubladen lassen sich über „Angezeigt“
+ausblenden.

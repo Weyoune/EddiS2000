@@ -79,6 +79,20 @@ int main(int argc, char** argv) {
     CHECK(doc.mirror({a, b, c}));
     CHECK(chain_ok(doc.layout()));
 
+    // icons in folders: the folder drawer gets its size from the child count
+    {
+        std::array<uint8_t, 13> fw{}, fh{};
+        for (size_t i = 0; i < 13; ++i) fw[i] = uint8_t(50 + i * 10), fh[i] = uint8_t(41 + i * 5);
+        doc.set_folder_sizes(fw, fh);
+        CHECK(doc.set_location(a, 0));
+        CHECK(!doc.layout().item(a).on_desk && doc.layout().folder_count(0) == 1 && doc.layout().item(a).folder == 0);
+        CHECK(doc.layout().item(31).kind == 50 && doc.layout().item(31).w == 60 && doc.layout().item(31).h == 46);
+        CHECK(chain_ok(doc.layout()));
+        CHECK(doc.set_location(a, -1) && doc.layout().item(a).on_desk && doc.layout().folder_count(0) == 0);
+        CHECK(doc.layout().item(31).w == 50 && doc.layout().item(31).h == 41);
+        CHECK(!doc.set_location(40, 0));  // only icons 1..30
+    }
+
     // desk membership and drawing order
     CHECK(doc.set_on_desk(a, false) && !doc.layout().item(a).on_desk && chain_ok(doc.layout()));
     CHECK(!doc.set_on_desk(a, false));

@@ -12,6 +12,7 @@
 #include <set>
 #include <vector>
 
+#include "editor/bmh_desk_preview.hpp"
 #include "editor/bmh_desktop_doc.hpp"
 #include "formats/bmh_vga.hpp"
 
@@ -23,7 +24,7 @@ namespace {
 enum {
     ID_SRC = 3300, ID_SAVEAS, ID_UNDO, ID_REDO, ID_ZOOM, ID_SNAP, ID_GUIDES, ID_GRID, ID_CANVAS, ID_LIST,
     ID_X, ID_Y, ID_W, ID_H, ID_ONDESK, ID_APPLY, ID_FRONT, ID_BACK,
-    ID_AL_L, ID_AL_CH, ID_AL_R, ID_AL_T, ID_AL_CV, ID_AL_B, ID_DIST_H, ID_DIST_V, ID_MIRROR, ID_INFO,
+    ID_AL_L, ID_AL_CH, ID_AL_R, ID_AL_T, ID_AL_CV, ID_AL_B, ID_DIST_H, ID_DIST_V, ID_MIRROR, ID_INFO, ID_PREVIEW, ID_LOC,
 };
 
 std::wstring widen(const std::string& s) {
@@ -57,6 +58,9 @@ struct State {
     HWND src{}, saveas{}, undo{}, redo{}, zoom_cb{}, snap_cb{}, guides_cb{}, grid_cb{}, canvas{}, list{};
     HWND ex{}, ey{}, ew{}, eh{}, ondesk{}, apply{}, front{}, back{}, al[6]{}, dist_h{}, dist_v{}, mirror{}, info{};
     HWND labels[4]{};
+    HWND preview_cb{}, loc_cb{};
+    std::unique_ptr<DeskPreview> preview;
+    bool preview_on = false;
     // state
     int zoom = 2, snap = 5;
     bool guides_on = true, grid_on = true;
@@ -195,8 +199,12 @@ void fill_props() {
     set_int(S.ew, d.w);
     set_int(S.eh, d.h);
     SendMessageW(S.ondesk, BM_SETCHECK, d.on_desk ? BST_CHECKED : BST_UNCHECKED, 0);
-    EnableWindow(S.ew, !d.is_icon());
-    EnableWindow(S.eh, !d.is_icon());
+    bool folder_drawer = d.kind >= 50 && d.kind <= 52;  // the game derives their size from the icons inside
+    EnableWindow(S.ew, !d.is_icon() && !folder_drawer);
+    EnableWindow(S.eh, !d.is_icon() && !folder_drawer);
+    EnableWindow(S.ondesk, !d.is_icon());
+    EnableWindow(S.loc_cb, d.is_icon() && d.index <= 30);
+    SendMessageW(S.loc_cb, CB_SETCURSEL, d.is_icon() ? (d.on_desk ? 0 : std::min(2, d.folder) + 1) : 0, 0);
     std::string info = DeskLayout::kind_name(d.kind) + (d.hidden ? "  (ausgeblendet-Bit gesetzt)" : "") + (!d.is_icon() && d.open ? "  (offen)" : "") +
                        (!d.on_desk && d.folder ? "  (in Ordner " + std::to_string(d.folder) + ")" : "");
     SetWindowTextW(S.info, widen(info).c_str());
@@ -241,9 +249,22 @@ void paint_canvas(HWND h) {
     int z = S.zoom, W = kDeskWidth * z, H = kDeskHeight * z;
     if (S.scaled_zoom != z) rebuild_bg_scaled();
     std::vector<uint32_t> px = S.bg_scaled;
+    bool use_preview = S.preview_on && S.preview && S.preview->ok() && S.doc->is_open();
+    if (use_preview) {
+        BmhSaveDoc* sv = S.host.save ? S.host.save() : nullptr;
+        int slot = S.doc->source().rfind("Savegame, Manager ", 0) == 0 ? S.doc->source().back() - '1' : 0;
+        PreviewData pd = sv ? DeskPreview::from_save(*sv, slot) : PreviewData{};
+        bmh::Image img = S.preview->render(S.doc->layout(), pd);
+        const auto& pal = S.preview->palette();
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                int i = img.at(x / z, y / z);
+                px[size_t(y) * size_t(W) + size_t(x)] = 0xFF000000u | uint32_t(bmh::Colors::to8(pal[size_t(i) * 3])) << 16 | uint32_t(bmh::Colors::to8(pal[size_t(i) * 3 + 1])) << 8 | uint32_t(bmh::Colors::to8(pal[size_t(i) * 3 + 2]));
+            }
+    }
 
     std::vector<std::pair<RECT, std::wstring>> labels;
-    if (S.doc->is_open()) {
+    if (S.doc->is_open() && !use_preview) {
         const DeskLayout& l = S.doc->layout();
         for (int i : l.order()) {
             DeskItem d = l.item(i);
@@ -568,6 +589,12 @@ void desktop_init(const DesktopHost& host) {
     S.host = host;
     S.doc = std::make_unique<BmhDesktopDoc>(host.folder);
     load_pictures();
+    S.preview = std::make_unique<DeskPreview>(host.folder);
+    if (S.preview->ok()) {
+        std::array<uint8_t, 13> fw{}, fh{};
+        S.preview->folder_sizes(fw, fh);
+        S.doc->set_folder_sizes(fw, fh);
+    }
 
     WNDCLASSEXW wc{sizeof wc};
     wc.hInstance = host.inst;
@@ -586,7 +613,7 @@ void desktop_init(const DesktopHost& host) {
     S.snap_cb = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_SNAP);
     for (int v : kSnapValues) SendMessageW(S.snap_cb, CB_ADDSTRING, 0, LPARAM((v == 0 ? L"Raster: aus" : (L"Raster: " + std::to_wstring(v) + L" Pixel")).c_str()));
     SendMessageW(S.snap_cb, CB_SETCURSEL, 4, 0);  // 5 px is the grid of the original
-    S.guides_cb = make(L"BUTTON", L"Hilfslinien (einrasten an anderen Elementen und der Mitte)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_GUIDES);
+    S.guides_cb = make(L"BUTTON", L"Hilfslinien", BS_AUTOCHECKBOX | WS_TABSTOP, ID_GUIDES);
     SendMessageW(S.guides_cb, BM_SETCHECK, BST_CHECKED, 0);
     S.grid_cb = make(L"BUTTON", L"Raster zeigen", BS_AUTOCHECKBOX | WS_TABSTOP, ID_GRID);
     SendMessageW(S.grid_cb, BM_SETCHECK, BST_CHECKED, 0);
@@ -607,7 +634,10 @@ void desktop_init(const DesktopHost& host) {
         S.labels[i] = make(L"STATIC", lab[i], SS_LEFT, 0);
         *ed[i] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, ID_X + i);
     }
-    S.ondesk = make(L"BUTTON", L"Auf dem Schreibtisch", BS_AUTOCHECKBOX | WS_TABSTOP, ID_ONDESK);
+    S.ondesk = make(L"BUTTON", L"Angezeigt", BS_AUTOCHECKBOX | WS_TABSTOP, ID_ONDESK);
+    S.loc_cb = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_LOC);
+    for (auto t : {L"Schreibtisch", L"Ordner 1", L"Ordner 2", L"Ordner 3"}) SendMessageW(S.loc_cb, CB_ADDSTRING, 0, LPARAM(t));
+    S.preview_cb = make(L"BUTTON", L"Spielvorschau (Inhalte der Schubladen)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_PREVIEW);
     S.apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY);
     S.front = make(L"BUTTON", L"Nach vorn", BS_PUSHBUTTON | WS_TABSTOP, ID_FRONT);
     S.back = make(L"BUTTON", L"Nach hinten", BS_PUSHBUTTON | WS_TABSTOP, ID_BACK);
@@ -629,7 +659,7 @@ void desktop_init(const DesktopHost& host) {
 }
 
 void desktop_show(bool on) {
-    for (HWND h : {S.src, S.saveas, S.undo, S.redo, S.zoom_cb, S.snap_cb, S.guides_cb, S.grid_cb, S.canvas, S.list, S.ex, S.ey, S.ew, S.eh, S.ondesk, S.apply, S.front,
+    for (HWND h : {S.src, S.saveas, S.undo, S.redo, S.zoom_cb, S.snap_cb, S.guides_cb, S.grid_cb, S.preview_cb, S.loc_cb, S.canvas, S.list, S.ex, S.ey, S.ew, S.eh, S.ondesk, S.apply, S.front,
                    S.back, S.dist_h, S.dist_v, S.mirror, S.info})
         ShowWindow(h, on ? SW_SHOW : SW_HIDE);
     for (HWND h : S.al) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
@@ -644,8 +674,9 @@ void desktop_layout(int x, int y, int w, int h) {
     MoveWindow(S.redo, x + 560, y - 1, 100, 26, TRUE);
     MoveWindow(S.zoom_cb, x + 670, y, 90, 200, TRUE);
     MoveWindow(S.snap_cb, x, y + 32, 150, 300, TRUE);
-    MoveWindow(S.guides_cb, x + 160, y + 33, 420, 22, TRUE);
-    MoveWindow(S.grid_cb, x + 590, y + 33, 150, 22, TRUE);
+    MoveWindow(S.guides_cb, x + 160, y + 33, 110, 22, TRUE);
+    MoveWindow(S.grid_cb, x + 275, y + 33, 130, 22, TRUE);
+    MoveWindow(S.preview_cb, x + 415, y + 33, 300, 22, TRUE);
     int cw = kDeskWidth * S.zoom + 2, ch = kDeskHeight * S.zoom + 2, cy = y + 64;
     MoveWindow(S.canvas, x, cy, cw, ch, TRUE);
     int px = x + cw + 14, pw = std::max(260, w - cw - 14);
@@ -657,8 +688,9 @@ void desktop_layout(int x, int y, int w, int h) {
         HWND e = i == 0 ? S.ex : i == 1 ? S.ey : i == 2 ? S.ew : S.eh;
         MoveWindow(e, px + i * (pw / 4) + 52, py, std::min(fw, 48), 22, TRUE);
     }
-    MoveWindow(S.ondesk, px, py + 28, 180, 22, TRUE);
-    MoveWindow(S.apply, px + 190, py + 26, 100, 26, TRUE);
+    MoveWindow(S.ondesk, px, py + 28, 90, 22, TRUE);
+    MoveWindow(S.loc_cb, px + 96, py + 27, 130, 200, TRUE);
+    MoveWindow(S.apply, px + 236, py + 26, 100, 26, TRUE);
     MoveWindow(S.front, px, py + 58, 92, 26, TRUE);
     MoveWindow(S.back, px + 98, py + 58, 92, 26, TRUE);
     MoveWindow(S.info, px + 200, py + 62, std::max(60, pw - 200), 20, TRUE);
@@ -729,6 +761,17 @@ bool desktop_command(int id, int code) {
     } else if (id == ID_GUIDES) {
         S.guides_on = SendMessageW(S.guides_cb, BM_GETCHECK, 0, 0) == BST_CHECKED;
         InvalidateRect(S.canvas, nullptr, FALSE);
+    } else if (id == ID_PREVIEW) {
+        S.preview_on = SendMessageW(S.preview_cb, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (S.preview_on && !(S.preview && S.preview->ok())) {
+            S.preview_on = false;
+            SendMessageW(S.preview_cb, BM_SETCHECK, BST_UNCHECKED, 0);
+            say("Spielvorschau nicht möglich: " + (S.preview ? S.preview->error() : std::string("keine Spieldaten")));
+        }
+        InvalidateRect(S.canvas, nullptr, FALSE);
+    } else if (id == ID_LOC && code == CBN_SELCHANGE && S.primary >= 1) {
+        do_edit(S.doc->set_location(S.primary, int(SendMessageW(S.loc_cb, CB_GETCURSEL, 0, 0)) - 1));
+        fill_props();
     } else if (id == ID_GRID) {
         S.grid_on = SendMessageW(S.grid_cb, BM_GETCHECK, 0, 0) == BST_CHECKED;
         InvalidateRect(S.canvas, nullptr, FALSE);

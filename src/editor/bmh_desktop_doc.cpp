@@ -139,6 +139,40 @@ bool DeskLayout::set_on_desk(int index, bool on) {
     return true;
 }
 
+int DeskLayout::folder_count(int folder) const {
+    int n = 0;
+    for (int i = 1; i <= 30; ++i) {
+        const uint8_t* r = rec(i);
+        if (r[5] == 0xFF && (r[1] & 0x10) == 0 && (r[13] & 0x7F) == folder) ++n;
+    }
+    return n;
+}
+
+void DeskLayout::apply_folder_sizes() {
+    if (!sizes_) return;
+    for (int i = 31; i < kDeskRecords; ++i) {
+        int k = rec(i)[12] - 50;
+        if (k < 0 || k > 2) continue;
+        int n = std::min(12, folder_count(k));
+        rec(i)[3] = fw_[size_t(n)];
+        rec(i)[4] = fh_[size_t(n)];
+        set_pos(i, item(i).x, item(i).y);
+    }
+}
+
+bool DeskLayout::set_location(int index, int location) {
+    if (index < 1 || index > 30 || location < -1 || location > 2) return false;
+    DeskLayout before = *this;
+    if (location < 0) {
+        set_on_desk(index, true);
+    } else {
+        set_on_desk(index, false);
+        rec(index)[13] = uint8_t((rec(index)[13] & 0x80) | location);
+    }
+    apply_folder_sizes();
+    return !(*this == before);
+}
+
 bool DeskLayout::bring_to_front(int index) {
     std::vector<int> ord = order();
     auto it = std::find(ord.begin(), ord.end(), index);
@@ -240,6 +274,7 @@ bool BmhDesktopDoc::open_file(const std::string& name) {
         status_ = name + ": " + e.what();
         return false;
     }
+    if (sizes_) layout_.set_folder_sizes(fw_, fh_);
     original_ = layout_;
     undo_.clear();
     redo_.clear();
@@ -265,6 +300,7 @@ bool BmhDesktopDoc::open_slot(BmhSaveDoc* save, int slot) {
         status_ = std::string("Savegame: ") + e.what();
         return false;
     }
+    if (sizes_) layout_.set_folder_sizes(fw_, fh_);
     original_ = layout_;
     undo_.clear();
     redo_.clear();
@@ -299,6 +335,14 @@ bool BmhDesktopDoc::commit(DeskLayout next) {
 bool BmhDesktopDoc::set_pos(int index, int x, int y) { EDIT(set_pos(index, x, y)); }
 bool BmhDesktopDoc::set_size(int index, int w, int h) { EDIT(set_size(index, w, h)); }
 bool BmhDesktopDoc::set_on_desk(int index, bool on) { EDIT(set_on_desk(index, on)); }
+bool BmhDesktopDoc::set_location(int index, int location) { EDIT(set_location(index, location)); }
+void BmhDesktopDoc::set_folder_sizes(const std::array<uint8_t, 13>& w, const std::array<uint8_t, 13>& h) {
+    fw_ = w;
+    fh_ = h;
+    sizes_ = true;
+    layout_.set_folder_sizes(w, h);
+    original_.set_folder_sizes(w, h);
+}
 bool BmhDesktopDoc::bring_to_front(int index) { EDIT(bring_to_front(index)); }
 bool BmhDesktopDoc::send_to_back(int index) { EDIT(send_to_back(index)); }
 bool BmhDesktopDoc::align(const std::vector<int>& items, Align mode) { EDIT(align(items, mode)); }

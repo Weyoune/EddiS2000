@@ -24,6 +24,7 @@
 #include "editor/eddi_assets.hpp"
 #include "editor/eddi_savepages.hpp"
 #include "editor/eddi_bm98.hpp"
+#include "editor/eddi_bmp.hpp"
 #include "editor/eddi_crest.hpp"
 #include "editor/eddi_desktop.hpp"
 #include "editor/eddi_fonts.hpp"
@@ -869,7 +870,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         g->game = eddi::find_game(folder);
     }
     while (g->game.id == eddi::GameId::None) {
-        MessageBoxW(nullptr, L"EddiS2000 braucht den Ordner eines unterstützten Spiels (BMH: BMH.exe und M3D.MAN, Eishockey Manager: EM.EXE und KB).", L"EddiS2000", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"EddiS2000 braucht den Ordner eines unterstützten Spiels (BMH: BMH.exe und M3D.MAN, BMP: BMP.EXE und MANA.DAT, Eishockey Manager: EM.EXE und KB).", L"EddiS2000", MB_OK | MB_ICONINFORMATION);
         fs::path p = pick_folder();
         if (p.empty()) return 1;
         g->game = eddi::find_game(p);
@@ -882,6 +883,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
 
     if (g->game.id == eddi::GameId::BundesligaManager98 || g->game.id == eddi::GameId::BundesligaManager97)
         return ui::bm98_run(inst, g->game.folder, g->game.id == eddi::GameId::BundesligaManager97, show_cmd);
+    if (g->game.id == eddi::GameId::BundesligaManagerProfessional) return ui::bmp_run(inst, g->game.folder, show_cmd);
 
     g->db = std::make_unique<BmhDbDoc>(g->game.folder);
     if (!g->db->load()) {

@@ -338,3 +338,24 @@ des Spiels (`sub_4A030E`, `sub_4A18BF`, `sub_48E9DB`) und wurde an den entpackte
 Auf der Seite „Bilder (ALL)“ unter „GRAFIK (Kacheln ALPHA0, 50, 51)“. 8-Bit-Kacheln sind Stufen (0 bis 15, gezeigt als Grau, beim Ersetzen aus Graustufen zurückgerechnet);
 bei den Knöpfen wird die RGB555-Fassung mitgeführt. Beim Speichern wird die IMAG-Datei neu gepackt (kleiner als roh, größer als das Original), gelesen und verglichen.
 Die Bedeutung der Masken (Überblendung im Spiel) ist vermutet. `ALPHA1.IMG` (253440 Byte entpackt) wird im gefundenen Code nirgends geladen und bleibt bei den Überlagerungen mit geschätzter Form.
+
+## Bundesliga Manager Professional (BMP)
+
+Der Editor erkennt den Spielordner von **BMP** (`BMP.EXE`, `MANA.DAT`, Ordner `PIC`; auch ein Oberordner mit einem Unterordner `BMP`) und öffnet ein eigenes
+Fenster. Die Formate stammen aus der Dokumentation des Ports **bundesliga-manager-rs** (MIT-Lizenz, `docs/re/*.md`, aus `BMMAIN.EXE` abgeleitet) und wurden hier an den echten
+Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
+
+| Seite | Datei | Inhalt |
+|---|---|---|
+| Vereine | `MANA.DAT` | 200 Vereine (Name bis 22 Zeichen, Stärke Abwehr/Mittelfeld/Angriff, Wappennummer der 64 deutschen); Filter nach Liga (1. und 2. Bundesliga, Amateure, Ausland) |
+| Spieler | `MANA.DAT` | 20 Spielernamen (bis 25 Zeichen) je deutschem Verein |
+| Spielstand | `*.MAN` | Spielstand öffnen (Dialog): Namen der Manager (4), der Vereine (200) und der Spieler (151) im Spielstand; Spielstand-Nr., Stufe, Prüfsumme |
+
+- `MANA.DAT` (38864 Byte) ist unverschlüsselt und wird byte-genau zurückgeschrieben; Namen im Zeichensatz des Spiels (Großbuchstaben, ä ö ü ß). Neue Namen füllen das Feld mit Nullen auf.
+  Das Team-Programm `TEAMED.EXE` des Spiels berechnet die Stärken der Vereine 0 bis 63 beim Speichern neu; hier werden die Werte so übernommen, wie man sie eingibt.
+- Spielstände (`*.MAN`, 34381 Byte): rollender Schlüssel (`c = K + (K xor p)`, `K += 0xd7`), zwei Prüfsummen, Rohbytes am Anfang und Ende. Ein unveränderter Spielstand wird Byte für Byte
+  zurückgeschrieben (geprüft). Die Vereinsreihenfolge im Spielstand ist gemischt: der Verein eines Managers steht über seinen Index in der **Tabelle des Spielstands**, nicht in `MANA.DAT`.
+  Der Rest des Spielstands (Finanzen, Kalender, Tabellen, Spielerwerte) ist im Port nur teilweise gedeutet und wird hier nicht bearbeitet. Das Spiel verweigert das mehrfache Laden desselben
+  Spielstands in einer Sitzung (Spielstand-Nr.); bearbeitete Spielstände zuerst an einer Kopie ausprobieren.
+- Test: `bmp_tests <BMP-Ordner>` (`-DBMP_DATA=<Ordner>` beim Konfigurieren). **Nicht geprüft:** dass das Spiel bearbeitete Dateien lädt.
+- Geplant (noch nicht enthalten): Bilder und Wappen (`PIC\*.VGA`, `*.PAL`, `WAPPEN*.LBM`), Torszenen (`TORE\*`), Töne (`SOUND\`), Schriften, weitere Spielstandfelder.

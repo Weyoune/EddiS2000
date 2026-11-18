@@ -25,6 +25,7 @@ bool looks_like_bmh(const fs::path& d) { return has_file(d, "BMH.EXE") && has_fi
 bool looks_like_fltd(const fs::path& d) { return has_file(d, "FLTD.EXE") && has_file(d, "M3E.MAN"); }
 bool looks_like_bm98(const fs::path& d) { return has_file(d, "BM98.EXE") && has_file(d, "DATEN/M3D.MAN"); }
 bool looks_like_bm97(const fs::path& d) { return has_file(d, "BM97.EXE") && has_file(d, "DATEN/M3D.MAN"); }
+bool looks_like_bmp(const fs::path& d) { return has_file(d, "BMP.EXE") && has_file(d, "MANA.DAT") && has_dir(d, "PIC"); }
 
 } // namespace
 
@@ -44,6 +45,8 @@ std::vector<PageInfo> pages_for(GameId id, bool english) {
     case GameId::BundesligaManager98:
     case GameId::BundesligaManager97:
         return {{"names", "Namen"}, {"players", "Spieler"}, {"texts", "Texte"}, {"images", "Bilder"}};
+    case GameId::BundesligaManagerProfessional:
+        return {{"clubs", "Vereine"}, {"players", "Spieler"}, {"savegame", "Spielstand"}};
     case GameId::None: break;
     }
     return {};
@@ -68,6 +71,9 @@ GameInfo detect_game(const fs::path& folder) {
     } else if (looks_like_bm97(folder)) {
         g.id = GameId::BundesligaManager97;
         g.name = "Bundesliga Manager 97";
+    } else if (looks_like_bmp(folder)) {
+        g.id = GameId::BundesligaManagerProfessional;
+        g.name = "Bundesliga Manager Professional";
     }
     g.pages = pages_for(g.id, g.english);
     return g;
@@ -76,7 +82,7 @@ GameInfo detect_game(const fs::path& folder) {
 GameInfo find_game(const fs::path& folder) {
     GameInfo g = detect_game(folder);
     if (g.id != GameId::None) return g;
-    for (const char* sub : {"EM", "BMH", "FTL", "FLTD", "BM98", "BM97", "data"}) {
+    for (const char* sub : {"EM", "BMH", "FTL", "FLTD", "BM98", "BM97", "BMP", "data"}) {
         std::error_code ec;
         fs::path p = folder / sub;
         if (!fs::is_directory(p, ec)) continue;

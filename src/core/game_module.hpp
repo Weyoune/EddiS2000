@@ -15,7 +15,7 @@ enum class GameId {
     BundesligaManagerHattrick, // BMH.exe (Watcom LE) + M3D.MAN + TEXTD.BLK
     BundesligaManager98,       // BM98.EXE (Win32 PE) + DATEN\M3D.MAN ("BMTY" database) + TEXT\TEXTD.BLK + GRAFIK\GFX.BIN
     BundesligaManager97,       // BM97.EXE (DOS/4GW) + DATEN\M3D.MAN (same database format as BM98)
-    // Planned: BundesligaManagerProfessional (BMP).
+    BundesligaManagerProfessional, // BMP.EXE (DOS) + MANA.DAT + PIC + TORE (BMP v2.x, see the "bundesliga-manager-rs" port for the formats)
 };
 
 // An editor page a game module offers (a tab in the front end).

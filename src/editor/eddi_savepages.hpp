@@ -19,6 +19,7 @@ struct SavePagesHost {
     HFONT font{};
     std::function<BmhSaveDoc*()> doc;                 // nullptr while no savegame is open
     std::function<void(const std::string&)> status;
+    std::function<void(int team)> table_selected;       // a row of the table was selected (-1: none)
     std::function<void()> changed;
 };
 

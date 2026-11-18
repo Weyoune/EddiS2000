@@ -75,6 +75,7 @@ void rebuild_table() {
     }
     ListView_SetItemCountEx(S.t_list, int(S.shown.size()), 0);
     InvalidateRect(S.t_list, nullptr, TRUE);
+    if (S.host.table_selected) S.host.table_selected(-1);
     bool has = d && d->has_records();
     for (HWND h : {S.t_pts, S.t_gf, S.t_ga, S.t_w, S.t_d, S.t_l, S.t_apply}) EnableWindow(h, false);
     std::wstring info = !d ? L"Kein Savegame geöffnet (Datei › Savegame öffnen)"
@@ -363,6 +364,7 @@ bool savepages_notify(NMHDR* nm, LPARAM l, LRESULT& result) {
         if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
             S.t_sel = lv->iItem;
             fill_table_edit();
+            if (S.host.table_selected) S.host.table_selected(S.t_sel >= 0 && size_t(S.t_sel) < S.shown.size() ? int(S.shown[size_t(S.t_sel)]) : -1);
         }
         return true;
     }

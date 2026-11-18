@@ -325,6 +325,7 @@ void reload_save_ui() {
         SetWindowTextW(g->sg_file, L"(kein Savegame geöffnet)");
     }
     ui::savepages_reload();
+    ui::crest_refresh_all();
     ui::desktop_reload();
     fill_manager_edit();
     fill_filter(g->pp[1]);
@@ -454,7 +455,8 @@ void show_page_controls(int page) {
     ui::assets_show(id == "images" ? 0 : id == "palette" ? 1 : id == "sounds" ? 2 : -1);
     ui::savepages_show(id);
     ui::desktop_show(id == "desktop");
-    ui::crest_show(id == "clubs");
+    ui::crest_show(0, id == "clubs");
+    ui::crest_show(1, id == "table");
 }
 
 void layout() {
@@ -468,7 +470,7 @@ void layout() {
     const std::string& pid_ = page_id(page);
     if (pid_ == "clubs") {
         int editH = 215, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
-        ui::crest_layout(470, y);
+        ui::crest_layout(0, 470, y);
         MoveWindow(g->clubs, 4, top, W - 8, listH, TRUE);
         auto put = [&](size_t li, HWND ctl, int x, int yy, int lw, int cw) {
             MoveWindow(g->c_labels[li], x, yy + 3, lw, 18, TRUE);
@@ -509,7 +511,12 @@ void layout() {
     } else if (pid_ == "desktop") {
         ui::desktop_layout(4, top, W - 8, H - sh - top - 4);
     } else {
-        ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4);
+        if (pid_ == "table") {
+            ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4 - 235);
+            ui::crest_layout(1, 8, H - sh - 4 - 225);
+        } else {
+            ui::savepages_layout(pid_, 4, top, W - 8, H - sh - top - 4);
+        }
     }
 }
 
@@ -689,7 +696,7 @@ void revert_all() {
     ui::assets_revert();
     ui::desktop_revert();
     ui::crest_revert();
-    ui::crest_select(g->sel_club);
+    ui::crest_select(0, g->sel_club);
     update_title();
     set_status("Änderungen verworfen");
 }
@@ -747,7 +754,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
             if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
-                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); ui::crest_select(g->sel_club); }
+                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); ui::crest_select(0, g->sel_club); }
                 if (nm->hwndFrom == g->n_list) { g->sel_name = lv->iItem; fill_names_edit(); }
                 for (PlayerPage& p : g->pp)
                     if (nm->hwndFrom == p.ctl[P_LIST]) { p.sel = lv->iItem; fill_player_edit(p); }
@@ -869,6 +876,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         sp.doc = [] { return g->save.get(); };
         sp.status = [](const std::string& s) { set_status(s); };
         sp.changed = [] { update_title(); };
+        sp.table_selected = [](int team) { ui::crest_select(1, team); };
         ui::savepages_init(sp);
         ui::DesktopHost dh;
         dh.inst = inst;
@@ -884,11 +892,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
         ch.main = g->main;
         ch.font = g->font;
         ch.folder = g->game.folder;
-        ch.db = [] { return g->db.get(); };
         ch.status = [](const std::string& s) { set_status(s); };
         ch.changed = [] { update_title(); };
-        ch.club_changed = [] { InvalidateRect(g->clubs, nullptr, TRUE); };
         ui::crest_init(ch);
+        ui::CrestSource db_crests;
+        db_crests.available = [] { return g->db != nullptr; };
+        db_crests.badge = [](int c) { return g->db->club_badge(size_t(c)); };
+        db_crests.set_badge = [](int c, int cell) { return g->db->set_club_badge(size_t(c), cell); };
+        db_crests.all_cells = [] { return g->db->badge_cells(); };
+        db_crests.list_changed = [] { InvalidateRect(g->clubs, nullptr, TRUE); };
+        ui::crest_add_panel(db_crests);
+        ui::CrestSource save_crests;
+        save_crests.available = [] { return g->save != nullptr; };
+        save_crests.badge = [](int c) { return g->save->club_badge(c); };
+        save_crests.set_badge = [](int c, int cell) { return g->save->set_club_badge(c, cell); };
+        save_crests.all_cells = [] { return g->save->badge_cells(); };
+        ui::crest_add_panel(save_crests);
     }
     if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};

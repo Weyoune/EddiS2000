@@ -101,6 +101,10 @@ static void test_one(const fs::path& src) {
             r.points = 70000;
             CHECK(!n.set_record(3, r));
         }
+        int bd = n.club_badge(3);
+        auto bcells = n.badge_cells();
+        CHECK(bcells.size() == 419 && bcells[3] == bd);
+        CHECK(n.set_club_badge(3, 20) && n.club_badge(3) == 20 && !n.set_club_badge(3, 600) && !n.set_club_badge(-1, 1));
         auto blocks = n.block_list();
         CHECK(blocks.size() > 100);
         size_t seed = 0;
@@ -111,6 +115,7 @@ static void test_one(const fs::path& src) {
         CHECK(n.save());
         eddi::BmhSaveDoc m(f);
         CHECK(m.load() && m.fixed_deposit(0) == fd + 5 && m.stocks(0) == st + 7);
+        CHECK(m.club_badge(3) == 20 && m.club_badge(4) == n.club_badge(4));
         if (m.has_records()) {
             std::printf("   league records present: team 3 points %d\n", m.record(3).points);
             CHECK(m.record(3).points == n.record(3).points);

@@ -59,7 +59,9 @@ public:
     static int league_of(size_t team);
 
     // For the desktop preview: crest selector of a club (block ba378) and a byte of the manager record
-    int club_badge(int club) const;
+    int club_badge(int club) const;                     // crest number 0..511 of a club (low 9 bits of the selector)
+    bool set_club_badge(int club, int cell);
+    std::vector<int> badge_cells() const;
     int manager_byte(int slot, size_t offset) const;
 
     // Desktop layouts: five slots of 864 bytes (block accd8), see bmh_desktop_doc.hpp

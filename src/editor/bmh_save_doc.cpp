@@ -369,7 +369,25 @@ namespace eddi {
 int BmhSaveDoc::club_badge(int club) const {
     if (club < 0 || size_t(club) >= counts_.clubs) return 0;
     const uint8_t* p = save_.data(0xba378) + size_t(club) * 2;
-    return p[0] | p[1] << 8;
+    return (p[0] | p[1] << 8) & 511;
+}
+
+bool BmhSaveDoc::set_club_badge(int club, int cell) {
+    if (club < 0 || size_t(club) >= counts_.clubs) return fail("Verein außerhalb des Bereichs");
+    if (cell < 0 || cell > 511) return fail("Wappennummer liegt zwischen 0 und 511");
+    uint8_t* p = save_.data(0xba378) + size_t(club) * 2;
+    int old = p[0] | p[1] << 8, now = (old & ~511) | cell;
+    if (now == old) return true;
+    p[0] = uint8_t(now);
+    p[1] = uint8_t(now >> 8);
+    touch();
+    return true;
+}
+
+std::vector<int> BmhSaveDoc::badge_cells() const {
+    std::vector<int> out;
+    for (size_t i = 0; i < counts_.clubs; ++i) out.push_back(club_badge(int(i)));
+    return out;
 }
 
 int BmhSaveDoc::manager_byte(int slot, size_t offset) const {

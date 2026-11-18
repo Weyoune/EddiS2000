@@ -149,4 +149,8 @@ Neben den Feldern des gewählten Vereins steht sein Wappen (38 x 38 Pixel, 5-fac
 - **Speichern** (Strg+S) schreibt die geänderten Atlas-Dateien (mit einmaliger `.bak`) und `M3D.MAN`.
 - In dieser Spieledatei haben 224 der 419 Vereine noch keine Atlas-Datei (das Spiel zeigt für sie ein Standardbild); sie
   bekommen die Datei beim ersten Zeichnen.
-- Nur die Datenbank (`M3D.MAN`) wird umgehängt, nicht die Wappennummern in einem Savegame.
+- Auf der Seite „Tabelle“ gibt es dasselbe Feld für ein Savegame: die Wappennummer des gewählten Vereins steht im
+  Savegame (Block `ba378`, 419 Zellen zu 16 Bit; die oberen Bits bleiben). Gezeichnet und ausgetauscht wird in den
+  gemeinsamen Dateien `W*.VGA`, umgehängt in der Datenbank (Seite „Vereine“) oder im Savegame (Seite „Tabelle“).
+- Unter dem Bild steht „Wappen-Nr.“ mit „Zuweisen“: damit bekommt ein Verein ein anderes, schon vorhandenes Wappen.
+  Die Tabelle zeigt nur die 168 Vereine der Ligen und Pokalrunden.

@@ -12,8 +12,10 @@
 #include <string>
 #include <vector>
 
+#include "editor/bm98_db_doc.hpp"
 #include "editor/bmp_docs.hpp"
 #include "editor/bmp_pic_doc.hpp"
+#include "editor/bmp_scene_doc.hpp"
 #include "editor/wic_util.hpp"
 
 #pragma comment(lib, "comctl32.lib")
@@ -33,6 +35,8 @@ enum {
     V_OPEN = 5040, V_PATH, V_INFO, V_POOL, V_LIST, V_NAME, V_APPLY, V_L1,
     B_LIST = 5050, B_PAL, B_VIEW, B_EXPORT, B_IMPORT, B_RESET, B_INFO,
     W_LIST = 5060, W_CANVAS, W_SWATCH, W_IMPORT, W_RESET, W_INFO,
+    S_LIST = 5070, S_TRACK, S_FRAMELBL, S_PLAY, S_COPY, S_DEL, S_CANVAS, S_SHEET, S_OBJS, S_X, S_Y, S_SPR, S_APPLYOBJ, S_CX, S_CY, S_SND0, S_SND1, S_SND2, S_SND3, S_AUTHOR, S_APPLYMISC,
+    S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
     IDM_SAVE = 5100, IDM_EXIT,
 };
 
@@ -90,6 +94,12 @@ struct State {
     std::vector<uint8_t> b_bgra;
     int bw = 0, bh = 0;
     // crests (the 38 x 38 pictures of the German clubs)
+    // goal scenes
+    std::unique_ptr<BmpSceneDoc> sc;
+    HWND s_list{}, s_track{}, s_framelbl{}, s_play{}, s_copy{}, s_del{}, s_canvas{}, s_sheet{}, s_objs{}, s_x{}, s_y{}, s_spr{}, s_applyobj{}, s_cx{}, s_cy{}, s_snd[4]{}, s_author{}, s_applymisc{}, s_l[10]{};
+    long s_sel = -1;
+    int s_frame = 0, s_obj = 0;
+    bool s_playing = false;
     HWND w_list{}, w_canvas{}, w_swatch{}, w_import{}, w_reset{}, w_info{};
     long w_sel = -1;   // club
     int w_col = 1;     // palette index to paint with
@@ -97,7 +107,7 @@ struct State {
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
-bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()); }
+bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()); }
 
 std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
     wchar_t file[MAX_PATH];
@@ -476,6 +486,227 @@ void wappen_command(int id) {
     update_title();
 }
 
+// ---- goal scenes ---------------------------------------------------------------------------------------------------
+
+constexpr int kSceneZoom = 2;
+
+bool scene_ok() { return S.sc && S.s_sel >= 0 && size_t(S.s_sel) < S.sc->count() && S.sc->readable(size_t(S.s_sel)); }
+size_t scene_frames() { return scene_ok() ? S.sc->scene(size_t(S.s_sel)).frames.size() : 0; }
+bmp::SceneObject* scene_object() {
+    if (!scene_ok() || size_t(S.s_frame) >= scene_frames()) return nullptr;
+    return &S.sc->edit(size_t(S.s_sel)).frames[size_t(S.s_frame)].obj[size_t(std::clamp(S.s_obj, 0, int(bmp::kObjects) - 1))];
+}
+
+void scene_fill_edits() {
+    bmp::SceneObject* o = scene_object();
+    for (HWND h : {S.s_x, S.s_y, S.s_spr, S.s_applyobj}) EnableWindow(h, o != nullptr);
+    if (o) {
+        SetWindowTextW(S.s_x, std::to_wstring(o->x).c_str());
+        SetWindowTextW(S.s_y, std::to_wstring(o->y).c_str());
+        SetWindowTextW(S.s_spr, std::to_wstring(o->sprite).c_str());
+    }
+    const bool ok = scene_ok();
+    for (HWND h : {S.s_cx, S.s_cy, S.s_snd[0], S.s_snd[1], S.s_snd[2], S.s_snd[3], S.s_author, S.s_applymisc, S.s_copy, S.s_del, S.s_play}) EnableWindow(h, ok);
+    if (!ok) return;
+    const bmp::Scene& sc = S.sc->scene(size_t(S.s_sel));
+    const bmp::SceneFrame& fr = sc.frames[size_t(std::min<size_t>(size_t(S.s_frame), sc.frames.size() - 1))];
+    SetWindowTextW(S.s_cx, std::to_wstring(fr.camera_x).c_str());
+    SetWindowTextW(S.s_cy, std::to_wstring(fr.camera_y).c_str());
+    for (size_t k = 0; k < 4; ++k) SetWindowTextW(S.s_snd[k], std::to_wstring(sc.sound[k]).c_str());
+    SetWindowTextW(S.s_author, widen(Bm98DbDoc::to_utf8(sc.author_text())).c_str());
+}
+
+void scene_refresh() {
+    const size_t n = scene_frames();
+    if (n) S.s_frame = std::clamp(S.s_frame, 0, int(n) - 1);
+    SendMessageW(S.s_track, TBM_SETRANGE, TRUE, MAKELONG(0, n ? int(n) - 1 : 0));
+    SendMessageW(S.s_track, TBM_SETPOS, TRUE, S.s_frame);
+    SetWindowTextW(S.s_framelbl, n ? (L"Bild " + std::to_wstring(S.s_frame + 1) + L" von " + std::to_wstring(n)).c_str() : L"");
+    ListView_SetItemCountEx(S.s_objs, n ? int(bmp::kObjects) : 0, 0);
+    InvalidateRect(S.s_objs, nullptr, TRUE);
+    InvalidateRect(S.s_canvas, nullptr, FALSE);
+    InvalidateRect(S.s_sheet, nullptr, FALSE);
+    scene_fill_edits();
+}
+
+void scene_stop() {
+    if (S.s_playing) KillTimer(S.main, 1);
+    S.s_playing = false;
+    SetWindowTextW(S.s_play, L"Abspielen");
+}
+
+LRESULT CALLBACK scene_canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    static int anchor_x = 0, anchor_y = 0, orig_x = 0, orig_y = 0;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (scene_ok() && S.pic) {
+            const std::vector<uint8_t> canvas = S.sc->render(size_t(S.s_sel), size_t(S.s_frame), *S.pic);
+            const int p26 = S.pic->index_of_id(26);
+            if (!canvas.empty() && p26 >= 0) {
+                std::vector<uint8_t> bgra(canvas.size() * 4);
+                for (size_t k = 0; k < canvas.size(); ++k) {
+                    const uint32_t c = S.pic->color(size_t(p26), canvas[k]);
+                    bgra[k * 4] = uint8_t(c);
+                    bgra[k * 4 + 1] = uint8_t(c >> 8);
+                    bgra[k * 4 + 2] = uint8_t(c >> 16);
+                    bgra[k * 4 + 3] = 255;
+                }
+                paint_bgra(dc, bgra, BmpSceneDoc::kCanvasW, BmpSceneDoc::kCanvasH, kSceneZoom);
+                const bmp::SceneFrame& fr = S.sc->scene(size_t(S.s_sel)).frames[size_t(S.s_frame)];
+                HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                HPEN white = CreatePen(PS_SOLID, 1, RGB(255, 255, 255)), red = CreatePen(PS_SOLID, 2, RGB(255, 40, 40));
+                HGDIOBJ op = SelectObject(dc, white);
+                Rectangle(dc, fr.camera_x * kSceneZoom, fr.camera_y * kSceneZoom, (fr.camera_x + BmpSceneDoc::kWindowW) * kSceneZoom, (fr.camera_y + BmpSceneDoc::kWindowH) * kSceneZoom);
+                SelectObject(dc, red);
+                if (bmp::SceneObject* o = scene_object()) {
+                    int x, y, ow, oh;
+                    BmpSceneDoc::object_rect(*o, x, y, ow, oh);
+                    Rectangle(dc, x * kSceneZoom - 1, y * kSceneZoom - 1, (x + ow) * kSceneZoom + 1, (y + oh) * kSceneZoom + 1);
+                }
+                SelectObject(dc, op);
+                SelectObject(dc, ob);
+                DeleteObject(white);
+                DeleteObject(red);
+            }
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONDOWN && scene_ok()) {
+        const int px = GET_X_LPARAM(l) / kSceneZoom, py = GET_Y_LPARAM(l) / kSceneZoom;
+        const bmp::SceneFrame& fr = S.sc->scene(size_t(S.s_sel)).frames[size_t(S.s_frame)];
+        for (int j = int(bmp::kObjects) - 1; j >= 0; --j) {  // topmost object first (the last one is drawn last)
+            int x, y, ow, oh;
+            BmpSceneDoc::object_rect(fr.obj[size_t(j)], x, y, ow, oh);
+            if (px >= x && px < x + ow && py >= y && py < y + oh) {
+                S.s_obj = j;
+                anchor_x = GET_X_LPARAM(l);
+                anchor_y = GET_Y_LPARAM(l);
+                orig_x = fr.obj[size_t(j)].x;
+                orig_y = fr.obj[size_t(j)].y;
+                SetCapture(h);
+                ListView_SetItemState(S.s_objs, -1, 0, LVIS_SELECTED);
+                ListView_SetItemState(S.s_objs, j, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                scene_fill_edits();
+                InvalidateRect(h, nullptr, FALSE);
+                break;
+            }
+        }
+        return 0;
+    }
+    if (m == WM_MOUSEMOVE && (w & MK_LBUTTON) && GetCapture() == h && scene_ok()) {
+        if (bmp::SceneObject* o = scene_object()) {
+            const int nx = std::clamp(orig_x + (GET_X_LPARAM(l) - anchor_x) / kSceneZoom, 0, 1000), ny = std::clamp(orig_y + (GET_Y_LPARAM(l) - anchor_y) / kSceneZoom, 0, 255);
+            if (o->sprite < 1000 && (nx != o->x || ny != o->y)) {
+                o->x = uint16_t(nx);
+                o->y = uint8_t(ny);
+                scene_fill_edits();
+                InvalidateRect(h, nullptr, FALSE);
+                InvalidateRect(S.s_objs, nullptr, FALSE);
+                update_title();
+            }
+        }
+        return 0;
+    }
+    if (m == WM_LBUTTONUP) {
+        ReleaseCapture();
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+constexpr int kSheetZoom = 2;
+
+LRESULT CALLBACK sheet_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    const int p27 = S.pic ? S.pic->index_of_id(27) : -1;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (p27 >= 0 && S.pic->readable(size_t(p27))) {
+            std::vector<uint8_t> bgra = S.pic->export_bgra(size_t(p27));
+            paint_bgra(dc, bgra, S.pic->width(size_t(p27)), S.pic->height(size_t(p27)), kSheetZoom);
+            HPEN grid = CreatePen(PS_SOLID, 1, RGB(90, 90, 90)), red = CreatePen(PS_SOLID, 2, RGB(255, 40, 40));
+            HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH)), op = SelectObject(dc, grid);
+            for (int cx = 0; cx < 24; ++cx)
+                for (int cy = 0; cy < 7; ++cy) Rectangle(dc, cx * 12 * kSheetZoom, cy * 11 * kSheetZoom, (cx + 1) * 12 * kSheetZoom + 1, (cy + 1) * 11 * kSheetZoom + 1);
+            if (bmp::SceneObject* o = scene_object(); o && o->sprite < 168) {
+                SelectObject(dc, red);
+                const int cx = o->sprite % 24, cy = o->sprite / 24;
+                Rectangle(dc, cx * 12 * kSheetZoom, cy * 11 * kSheetZoom, (cx + 1) * 12 * kSheetZoom + 1, (cy + 1) * 11 * kSheetZoom + 1);
+            }
+            SelectObject(dc, op);
+            SelectObject(dc, ob);
+            DeleteObject(grid);
+            DeleteObject(red);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONDOWN && scene_ok()) {
+        const int cx = GET_X_LPARAM(l) / (12 * kSheetZoom), cy = GET_Y_LPARAM(l) / (11 * kSheetZoom);
+        if (cx >= 0 && cx < 24 && cy >= 0 && cy < 7)
+            if (bmp::SceneObject* o = scene_object()) {
+                o->sprite = uint16_t(cy * 24 + cx);
+                scene_fill_edits();
+                InvalidateRect(h, nullptr, FALSE);
+                InvalidateRect(S.s_canvas, nullptr, FALSE);
+                InvalidateRect(S.s_objs, nullptr, FALSE);
+                update_title();
+            }
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+void scene_select(long i) {
+    scene_stop();
+    S.s_sel = i;
+    S.s_frame = 0;
+    S.s_obj = 0;
+    scene_refresh();
+    if (scene_ok()) set_status(S.sc->name(size_t(i)) + ": " + S.sc->description(size_t(i)) + ", " + std::to_string(scene_frames()) + " Bilder");
+}
+
+void scene_command(int id) {
+    if (!scene_ok()) return;
+    const size_t i = size_t(S.s_sel);
+    if (id == S_PLAY) {
+        if (S.s_playing) {
+            scene_stop();
+        } else {
+            if (size_t(S.s_frame) + 1 >= scene_frames()) S.s_frame = 0;
+            S.s_playing = true;
+            SetWindowTextW(S.s_play, L"Stopp");
+            SetTimer(S.main, 1, 110, nullptr);  // the game shows about 9 pictures per second
+        }
+        scene_refresh();
+        return;
+    }
+    scene_stop();
+    bool ok = true;
+    if (id == S_COPY) ok = S.sc->duplicate_frame(i, size_t(S.s_frame)) && (++S.s_frame, true);
+    else if (id == S_DEL) ok = S.sc->delete_frame(i, size_t(S.s_frame));
+    else if (id == S_APPLYOBJ) ok = S.sc->set_object(i, size_t(S.s_frame), size_t(S.s_obj), get_int(S.s_x), get_int(S.s_y), get_int(S.s_spr));
+    else if (id == S_APPLYMISC) {
+        ok = S.sc->set_camera(i, size_t(S.s_frame), get_int(S.s_cx), get_int(S.s_cy));
+        for (size_t k = 0; ok && k < 4; ++k) ok = S.sc->set_sound(i, k, get_int(S.s_snd[k]));
+        if (ok) ok = S.sc->set_author(i, narrow(get_text(S.s_author)));
+    }
+    set_status(ok ? "Übernommen (noch nicht gespeichert)" : S.sc->status());
+    scene_refresh();
+    ListView_RedrawItems(S.s_list, int(i), int(i));
+    update_title();
+}
+
 // ---- window ------------------------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -487,6 +718,9 @@ void show_page(int page) {
     vis({S.v_open, S.v_path, S.v_info, S.v_pool, S.v_list, S.v_name, S.v_apply, S.v_l1}, page == 2);
     vis({S.b_list, S.b_pal, S.b_view, S.b_export, S.b_import, S.b_reset, S.b_info}, page == 3);
     vis({S.w_list, S.w_canvas, S.w_swatch, S.w_import, S.w_reset, S.w_info}, page == 4);
+    vis({S.s_list, S.s_track, S.s_framelbl, S.s_play, S.s_copy, S.s_del, S.s_canvas, S.s_sheet, S.s_objs, S.s_x, S.s_y, S.s_spr, S.s_applyobj, S.s_cx, S.s_cy, S.s_snd[0], S.s_snd[1], S.s_snd[2],
+         S.s_snd[3], S.s_author, S.s_applymisc, S.s_l[0], S.s_l[1], S.s_l[2], S.s_l[3], S.s_l[4], S.s_l[5], S.s_l[6], S.s_l[7], S.s_l[8], S.s_l[9]}, page == 5);
+    if (page != 5) scene_stop();
 }
 
 void layout() {
@@ -527,6 +761,37 @@ void layout() {
         MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
         MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
         MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 5) {
+        const int x0 = 264;
+        MoveWindow(S.s_list, 4, top, 250, ah, TRUE);
+        MoveWindow(S.s_track, x0, top, 420, 28, TRUE);
+        MoveWindow(S.s_framelbl, x0 + 430, top + 5, 130, 20, TRUE);
+        MoveWindow(S.s_play, x0 + 566, top, 90, 26, TRUE);
+        MoveWindow(S.s_copy, x0 + 662, top, 100, 26, TRUE);
+        MoveWindow(S.s_del, x0 + 768, top, 100, 26, TRUE);
+        MoveWindow(S.s_canvas, x0, top + 34, BmpSceneDoc::kCanvasW * kSceneZoom + 2, BmpSceneDoc::kCanvasH * kSceneZoom + 2, TRUE);
+        const int y2 = top + 34 + BmpSceneDoc::kCanvasH * kSceneZoom + 8;
+        MoveWindow(S.s_sheet, x0, y2, 288 * kSheetZoom + 2, 77 * kSheetZoom + 2, TRUE);
+        const int rx = x0 + 288 * kSheetZoom + 14;
+        MoveWindow(S.s_l[0], rx, y2 + 3, 50, 18, TRUE);
+        MoveWindow(S.s_cx, rx + 54, y2, 46, 22, TRUE);
+        MoveWindow(S.s_cy, rx + 104, y2, 46, 22, TRUE);
+        MoveWindow(S.s_l[1], rx, y2 + 30, 60, 18, TRUE);
+        for (int k = 0; k < 4; ++k) MoveWindow(S.s_snd[k], rx + 64 + k * 50, y2 + 27, 46, 22, TRUE);
+        MoveWindow(S.s_l[2], rx, y2 + 57, 50, 18, TRUE);
+        MoveWindow(S.s_author, rx + 54, y2 + 54, 150, 22, TRUE);
+        MoveWindow(S.s_applymisc, rx, y2 + 84, 260, 26, TRUE);
+        MoveWindow(S.s_l[3], rx, y2 + 116, 285, 54, TRUE);
+        const int y3 = y2 + 77 * kSheetZoom + 8;
+        MoveWindow(S.s_objs, x0, y3, 330, std::max(80, top + ah - y3), TRUE);
+        MoveWindow(S.s_l[4], x0 + 346, y3 + 3, 20, 18, TRUE);
+        MoveWindow(S.s_x, x0 + 368, y3, 60, 22, TRUE);
+        MoveWindow(S.s_l[5], x0 + 438, y3 + 3, 20, 18, TRUE);
+        MoveWindow(S.s_y, x0 + 460, y3, 50, 22, TRUE);
+        MoveWindow(S.s_l[6], x0 + 520, y3 + 3, 44, 18, TRUE);
+        MoveWindow(S.s_spr, x0 + 566, y3, 60, 22, TRUE);
+        MoveWindow(S.s_applyobj, x0 + 346, y3 + 30, 180, 26, TRUE);
+        MoveWindow(S.s_l[7], x0 + 346, y3 + 64, 520, 54, TRUE);
     } else if (page == 4) {
         MoveWindow(S.w_list, 4, top, 360, ah, TRUE);
         MoveWindow(S.w_canvas, 374, top, 38 * kCrestZoom + 2, 38 * kCrestZoom + 2, TRUE);
@@ -561,6 +826,10 @@ bool save_all() {
     if (S.pic && S.pic->dirty()) {
         ok = S.pic->save() && ok;
         msg += S.pic->status() + "  ";
+    }
+    if (S.sc && S.sc->dirty()) {
+        ok = S.sc->save() && ok;
+        msg += S.sc->status() + "  ";
     }
     set_status(msg.empty() ? "Nichts zu speichern" : msg);
     update_title();
@@ -598,7 +867,27 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(S.w_swatch, nullptr, TRUE);
         } else if (id >= B_EXPORT && id <= B_RESET) bilder_command(id);
         else if (id == W_IMPORT || id == W_RESET) wappen_command(id);
+        else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
         return 0;
+    }
+    case WM_HSCROLL:
+        if (reinterpret_cast<HWND>(l) == S.s_track && scene_ok()) {
+            scene_stop();
+            S.s_frame = int(SendMessageW(S.s_track, TBM_GETPOS, 0, 0));
+            scene_refresh();
+        }
+        return 0;
+    case WM_TIMER:
+        if (w == 1) {
+            if (size_t(S.s_frame) + 1 >= scene_frames()) {
+                scene_stop();
+            } else {
+                ++S.s_frame;
+                scene_refresh();
+            }
+        }
+        return 0;
+    case WM_NULL: {
     }
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
@@ -625,6 +914,11 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
                 } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
                     t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.s_list && S.sc && r < S.sc->count()) {
+                    t = c == 0 ? widen(S.sc->name(r)) + (S.sc->changed(r) ? L" *" : L"") : widen(S.sc->description(r));
+                } else if (nm->hwndFrom == S.s_objs && scene_ok() && r < bmp::kObjects && size_t(S.s_frame) < scene_frames()) {
+                    const bmp::SceneObject& o = S.sc->scene(size_t(S.s_sel)).frames[size_t(S.s_frame)].obj[r];
+                    t = c == 0 ? std::to_wstring(r + 1) : c == 1 ? std::to_wstring(o.x) : c == 2 ? std::to_wstring(o.y) : std::to_wstring(o.sprite);
                 } else if (nm->hwndFrom == S.w_list && S.mana_ok && r < BmpManaDoc::kGerman) {
                     t = c == 0 ? std::to_wstring(r) : c == 1 ? widen(S.mana->club_name(r)) : std::to_wstring(S.mana->crest(r));
                 } else if (nm->hwndFrom == S.v_list && sv_ok() && r < sv_count()) {
@@ -653,6 +947,13 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.b_list) {
                     S.b_sel = lv->iItem;
                     bilder_preview();
+                } else if (nm->hwndFrom == S.s_list) {
+                    scene_select(lv->iItem);
+                } else if (nm->hwndFrom == S.s_objs) {
+                    S.s_obj = lv->iItem;
+                    scene_fill_edits();
+                    InvalidateRect(S.s_canvas, nullptr, FALSE);
+                    InvalidateRect(S.s_sheet, nullptr, FALSE);
                 } else if (nm->hwndFrom == S.w_list) {
                     S.w_sel = lv->iItem;
                     wappen_select();
@@ -713,6 +1014,14 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = L"EddiBmpSwatch";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = scene_canvas_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_SIZEALL);
+    wc.lpszClassName = L"EddiBmpScene";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = sheet_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_HAND);
+    wc.lpszClassName = L"EddiBmpSheet";
+    RegisterClassExW(&wc);
 
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
     AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
@@ -725,7 +1034,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -790,6 +1099,32 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
     S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
     ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
+    // goal scenes
+    S.sc = std::make_unique<BmpSceneDoc>(folder);
+    S.sc->load();
+    S.s_list = make_list(S_LIST, {{L"Datei", 70}, {L"Szene", 160}});
+    S.s_track = make(TRACKBAR_CLASSW, L"", TBS_AUTOTICKS | WS_TABSTOP, S_TRACK);
+    S.s_framelbl = make(L"STATIC", L"", SS_LEFT, S_FRAMELBL);
+    S.s_play = make(L"BUTTON", L"Abspielen", BS_PUSHBUTTON | WS_TABSTOP, S_PLAY);
+    S.s_copy = make(L"BUTTON", L"Bild kopieren", BS_PUSHBUTTON | WS_TABSTOP, S_COPY);
+    S.s_del = make(L"BUTTON", L"Bild löschen", BS_PUSHBUTTON | WS_TABSTOP, S_DEL);
+    S.s_canvas = make(L"EddiBmpScene", L"", WS_BORDER, S_CANVAS);
+    S.s_sheet = make(L"EddiBmpSheet", L"", WS_BORDER, S_SHEET);
+    S.s_objs = make_list(S_OBJS, {{L"Nr", 40}, {L"x", 70}, {L"y", 60}, {L"Figur", 70}});
+    const wchar_t* labels[10] = {L"Kamera", L"Ton bei Bild", L"Autor", L"Kamera x, y = linke obere Ecke des sichtbaren Fensters (182 x 96). Ton bei Bild: Bild, bei dem der Ton 2, 3, 4, 5 beginnt (255 = nie).",
+                                 L"x", L"y", L"Figur", L"Klick ins Bild wählt eine Figur, Ziehen verschiebt sie; ein Klick in die Figurentafel setzt die Figur 0 bis 167 (Mannschaft A: 0 bis 58, B: 59 bis 117, 118 bis 139 Schiedsrichter u. a., ab 142 Ball; 1000 und 1024 sind die Tore).", L"", L""};
+    for (int k = 0; k < 10; ++k) S.s_l[k] = make(L"STATIC", labels[k], SS_LEFT, S_L0 + k);
+    S.s_x = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_X);
+    S.s_y = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_Y);
+    S.s_spr = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_SPR);
+    S.s_applyobj = make(L"BUTTON", L"Figur übernehmen", BS_PUSHBUTTON | WS_TABSTOP, S_APPLYOBJ);
+    S.s_cx = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_CX);
+    S.s_cy = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_CY);
+    for (int k = 0; k < 4; ++k) S.s_snd[k] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, S_SND0 + k);
+    S.s_author = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, S_AUTHOR);
+    S.s_applymisc = make(L"BUTTON", L"Kamera, Ton, Autor übernehmen", BS_PUSHBUTTON | WS_TABSTOP, S_APPLYMISC);
+    ListView_SetItemCountEx(S.s_list, int(S.sc->count()), 0);
+    scene_refresh();
     sv_info();
     sv_enable(false);
     clubs_rebuild();
@@ -804,6 +1139,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     if (S.mana_ok) select_row(S.c_list, 0);
     if (S.pic->count()) select_row(S.b_list, 0);
     if (S.mana_ok) select_row(S.w_list, 0);
+    if (S.sc->count()) select_row(S.s_list, 0);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (TranslateAcceleratorW(S.main, accel, &msg)) continue;

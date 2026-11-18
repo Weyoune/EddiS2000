@@ -365,3 +365,18 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
   in jedem Fall gleich. Unveränderte Bilder werden nicht neu geschrieben, beim Speichern entsteht je Bild einmalig `.bak`. `WAPPEN*.LBM` (IFF-Vorlagen für den Import im Team-Programm) werden nicht gelesen; Wappen
   kommen aus PNG. Die Wappennummer (Bild) eines Vereins ändert man auf der Seite „Vereine“.
 - Geplant (noch nicht enthalten): Torszenen (`TORE\*`), Töne (`SOUND\`: CMF-Musik, VOC), Schriften, weitere Spielstandfelder.
+
+### Torszenen (BMP)
+
+Die Szenen liegen in `TORE\<Nr>.T` (Tor) und `.V` (Chance vergeben), mit dem Zusatz `E` (Elfmeter) oder `J` (Scherzszene). Die Formatbeschreibung stammt aus dem Port
+bundesliga-manager-rs (`docs/re/tore.md`); alle **174 Dateien** dieser Ausgabe werden eingelesen und Byte für Byte identisch zurückgeschrieben. Eine Szene besteht aus bis zu 127 Bildern mit je einer Kamera
+(Ausschnitt 182 x 96 im Spielfeldbild) und 27 Figuren (x, y, Figurennummer); dazu kommen vier Ton-Auslöser (Bildnummer für die Töne 2 bis 5) und der Name des Autors.
+
+Seite „Torszenen“ des BMP-Fensters:
+
+- Liste der Szenen, Bildregler und **Abspielen** (etwa 9 Bilder pro Sekunde wie im Spiel).
+- Das Bild wird wie im Spiel zusammengesetzt (Spielfeld `PIC\26`, Figurentafel `PIC\27`, Tore `PIC\29`, Palette 1); ein weißer Rahmen zeigt die Kamera, ein roter die gewählte Figur.
+- **Klick auf eine Figur** wählt sie, **Ziehen** verschiebt sie; die Zahlen x, y und die Figurennummer lassen sich auch eintippen. Ein **Klick in die Figurentafel** setzt die Figur (0 bis 58 Mannschaft A, 59 bis 117 Mannschaft B, 118 bis 139 Schiedsrichter u. a., ab 142 Ball, 1000/1024 die Tore).
+- **Bild kopieren / löschen** (1 bis 127 Bilder; die Ton-Auslöser wandern mit), Kamera, Ton-Bilder und Autor pro Szene.
+- Das Spiel spiegelt Szenen beim Tor der zweiten Mannschaft selbst; der Editor zeigt und speichert die Datei, wie sie ist. Strg+S schreibt (beim ersten Mal `.bak`). Test: `bmp_tests` prüft Einlesen, Rückschreiben, Rendern, Bearbeiten und Speichern.
+- **Nicht geprüft:** dass das Spiel eine bearbeitete Szene abspielt. Das Zeichnen ist nach der Beschreibung im Port nachgebaut; ein Vergleich mit dem laufenden Spiel Bild für Bild wurde hier nicht gemacht.

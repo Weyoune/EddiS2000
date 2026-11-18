@@ -4,7 +4,9 @@
 #include <filesystem>
 
 #include "editor/bmp_docs.hpp"
+#include "editor/bmp_scene_doc.hpp"
 #include "formats/bmp_pic.hpp"
+#include "formats/bmp_tore.hpp"
 
 namespace fs = std::filesystem;
 static int failures = 0;
@@ -67,6 +69,53 @@ int main(int argc, char** argv) {
         if (fs::exists(pic / "1.PAL")) {
             auto pal = bmp::decode_pal(em::read_file(pic / "1.PAL"));
             CHECK(pal.color[0][0] == 0 && pal.color[0][1] != 0);
+        }
+    }
+    // goal scenes: every file parses and serializes byte-identically; editing, frames, rendering
+    {
+        const fs::path tore = fs::path(argv[1]) / "TORE";
+        size_t files = 0, same = 0;
+        if (fs::is_directory(tore))
+            for (auto& e : fs::directory_iterator(tore)) {
+                if (e.path().filename() == "ANZAHL") continue;
+                ++files;
+                try {
+                    auto raw = em::read_file(e.path());
+                    same += bmp::serialize_scene(bmp::parse_scene(raw)) == raw;
+                } catch (const std::exception& ex) {
+                    std::printf("   %s: %s\n", e.path().filename().string().c_str(), ex.what());
+                }
+            }
+        std::printf("   scenes: %zu files, %zu byte-identical\n", files, same);
+        CHECK(files == same);
+        if (files) {
+            fs::create_directories(tmp / "TORE");
+            fs::create_directories(tmp / "PIC");
+            for (const char* nm : {"2.T", "2.V", "3.TE"})
+                if (fs::exists(tore / nm)) fs::copy_file(tore / nm, tmp / "TORE" / nm);
+            for (const char* nm : {"26.VGA", "27.VGA", "29.VGA", "1.PAL"}) fs::copy_file(fs::path(argv[1]) / "PIC" / nm, tmp / "PIC" / nm);
+            eddi::BmpPicDoc pics(tmp);
+            CHECK(pics.load());
+            eddi::BmpSceneDoc sd(tmp);
+            CHECK(sd.load() && sd.count() == 3 && sd.name(0) == "2.T" && sd.description(0) == "Tor" && sd.description(2).find("Elfmeter") != std::string::npos);
+            const size_t nframes = sd.scene(0).frames.size();
+            auto canvas = sd.render(0, 0, pics);
+            CHECK(canvas.size() == 320 * 112);
+            // the pitch picture alone differs from the rendered frame (the players are drawn into it)
+            size_t pitch_diff = 0;
+            for (int y = 0; y < 112; ++y)
+                for (int x = 0; x < 320; ++x) pitch_diff += canvas[size_t(y) * 320 + size_t(x)] != pics.pixel(size_t(pics.index_of_id(26)), x, y);
+            CHECK(pitch_diff > 50);
+            CHECK(sd.set_object(0, 0, 3, 100, 20, 5) && sd.changed(0) && sd.dirty());
+            CHECK(!sd.set_object(0, 0, 99, 1, 1, 1) && !sd.set_object(0, 0, 3, -1, 1, 1));
+            CHECK(sd.duplicate_frame(0, 0) && sd.scene(0).frames.size() == nframes + 1 && sd.delete_frame(0, 1) && sd.scene(0).frames.size() == nframes);
+            CHECK(sd.set_sound(0, 1, 7) && sd.set_author(0, "EDDI") && sd.set_camera(0, 0, 30, 5));
+            CHECK(sd.save() && !sd.dirty() && fs::exists(tmp / "TORE" / "2.T.bak"));
+            eddi::BmpSceneDoc sd2(tmp);
+            CHECK(sd2.load() && sd2.scene(0).frames[0].obj[3].x == 100 && sd2.scene(0).frames[0].obj[3].y == 20 && sd2.scene(0).frames[0].obj[3].sprite == 5);
+            CHECK(sd2.scene(0).sound[1] == 7 && sd2.scene(0).author_text() == "EDDI" && sd2.scene(0).frames[0].camera_x == 30);
+            sd2.reset(0);
+            CHECK(!sd2.changed(0));
         }
     }
     // saves

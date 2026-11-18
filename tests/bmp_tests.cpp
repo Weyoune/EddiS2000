@@ -8,6 +8,7 @@
 #include "editor/bmp_font_doc.hpp"
 #include "editor/bmp_scene_doc.hpp"
 #include "editor/bmp_sound_doc.hpp"
+#include "formats/bmp_cmf.hpp"
 #include "formats/bmp_pic.hpp"
 #include "formats/bmp_tore.hpp"
 
@@ -154,6 +155,22 @@ int main(int argc, char** argv) {
                     f = 3;
                     break;
                 }
+    }
+    // CMF music: events and instruments, byte-identical round trip
+    if (fs::exists(fs::path(argv[1]) / "SOUND" / "BM2TITLE.CMF")) {
+        auto raw = em::read_file(fs::path(argv[1]) / "SOUND" / "BM2TITLE.CMF");
+        auto c = bmp::parse_cmf(raw);
+        CHECK(bmp::serialize_cmf(c) == raw);
+        size_t notes = 0;
+        for (const auto& e : c.events) notes += e.type() == 9 && e.is_channel() && e.data[1] > 0;
+        std::printf("   cmf: %zu instruments, %zu events (%zu notes), %llu ticks at %d per second = %.1f s\n", c.instruments.size(), c.events.size(), notes, (unsigned long long)c.total_ticks(), c.ticks_per_second(),
+            double(c.total_ticks()) / double(c.ticks_per_second()));
+        CHECK(c.instruments.size() == 12 && c.events.size() > 100 && c.events.back().is_end());
+        // an edit: delta of one event, serialized and parsed again
+        c.events[5].delta += 3;
+        c.events[5].delta_raw.clear();
+        auto again = bmp::parse_cmf(bmp::serialize_cmf(c));
+        CHECK(again.events.size() == c.events.size() && again.events[5].delta == c.events[5].delta && again.total_ticks() == c.total_ticks());
     }
     // sounds: DIGI.VOC slots and the CMF music
     if (fs::exists(fs::path(argv[1]) / "SOUND" / "DIGI.VOC")) {

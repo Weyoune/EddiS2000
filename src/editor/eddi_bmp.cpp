@@ -19,6 +19,7 @@
 #include "editor/bmp_scene_doc.hpp"
 #include "editor/bmp_sound_doc.hpp"
 #include "editor/wic_util.hpp"
+#include "formats/bmp_cmf.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -41,6 +42,8 @@ enum {
     S_LIST = 5070, S_TRACK, S_FRAMELBL, S_PLAY, S_COPY, S_DEL, S_CANVAS, S_SHEET, S_OBJS, S_X, S_Y, S_SPR, S_APPLYOBJ, S_CX, S_CY, S_SND0, S_SND1, S_SND2, S_SND3, S_AUTHOR, S_APPLYMISC,
     T_LIST = 5300, T_PLAY, T_STOP, T_EXPORT, T_REPLACE, T_RESET, T_INFO,
     F_FONT = 5320, F_LIST, F_CANVAS, F_SAMPLE, F_INFO,
+    M_INSTR = 5360, M_EVENTS, M_DELTA, M_D1, M_D2, M_APPLYEV, M_DELEV, M_TEMPO, M_APPLYTEMPO, M_TRANS, M_APPLYTRANS, M_APPLYINS, M_INFO,
+    M_INS0 = 5375, M_L0 = 5390,   // 11 instrument edits (5375..5385) and 8 labels (5390..5397)
     G_MODE = 5400, G_SUB, G_LIST, G_APPLY, G_INFO,
     G_EDIT0 = 5410, G_LBL0 = 5440,   // up to 24 edit fields (5410..5433) with labels (5440..5463)
     S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
@@ -101,6 +104,13 @@ struct State {
     std::vector<uint8_t> b_bgra;
     int bw = 0, bh = 0;
     // crests (the 38 x 38 pictures of the German clubs)
+    // music notes (CMF)
+    bmp::Cmf cmf;
+    bool cmf_ok = false;
+    std::vector<uint64_t> m_time;   // start tick of every event
+    HWND m_instr{}, m_events{}, m_delta{}, m_d1{}, m_d2{}, m_applyev{}, m_delev{}, m_tempo{}, m_applytempo{}, m_trans{}, m_applytrans{}, m_applyins{}, m_info{};
+    HWND m_ins[11]{}, m_l[8]{};
+    long m_selev = -1, m_selins = -1;
     // save game values (managers, clubs, players, squads)
     HWND g_mode{}, g_sub{}, g_list{}, g_apply{}, g_info{};
     HWND g_edit[24]{}, g_lbl[24]{};
@@ -789,6 +799,141 @@ void sound_command(int id) {
     update_title();
 }
 
+// ---- music notes (CMF) ---------------------------------------------------------------------------------------------------
+
+std::wstring note_name(int n) {
+    static const wchar_t* names[12] = {L"C", L"C#", L"D", L"D#", L"E", L"F", L"F#", L"G", L"G#", L"A", L"A#", L"B"};
+    return std::to_wstring(n) + L" " + names[n % 12] + std::to_wstring(n / 12 - 1);
+}
+
+void music_times() {
+    S.m_time.assign(S.cmf.events.size(), 0);
+    uint64_t t = 0;
+    for (size_t i = 0; i < S.cmf.events.size(); ++i) {
+        t += S.cmf.events[i].delta;
+        S.m_time[i] = t;
+    }
+}
+
+// the changed music goes back into the sound document (Strg+S writes BM2TITLE.CMF)
+void music_commit(const char* what) {
+    if (!S.sn || !S.sn->replace_music(bmp::serialize_cmf(S.cmf))) {
+        set_status("Die Musik lässt sich nicht übernehmen");
+        return;
+    }
+    music_times();
+    ListView_SetItemCountEx(S.m_events, int(S.cmf.events.size()), LVSICF_NOINVALIDATEALL);
+    InvalidateRect(S.m_events, nullptr, FALSE);
+    InvalidateRect(S.m_instr, nullptr, FALSE);
+    set_status(std::string(what) + " (noch nicht gespeichert)");
+    update_title();
+}
+
+void music_info() {
+    if (!S.cmf_ok) {
+        SetWindowTextW(S.m_info, L"Keine Titelmusik (SOUND\\BM2TITLE.CMF) gefunden.");
+        return;
+    }
+    const double secs = double(S.cmf.total_ticks()) / std::max(1, S.cmf.ticks_per_second());
+    wchar_t b[256];
+    swprintf_s(b, L"%zu Instrumente, %zu Ereignisse, %llu Ticks bei %d Ticks je Sekunde = %.1f Sekunden. Die Musik ist für den FM-Chip (OPL2); hier gibt es keine Wiedergabe.",
+        S.cmf.instruments.size(), S.cmf.events.size(), (unsigned long long)S.cmf.total_ticks(), S.cmf.ticks_per_second(), secs);
+    SetWindowTextW(S.m_info, b);
+}
+
+void music_fill_edits() {
+    const bool ev = S.cmf_ok && S.m_selev >= 0 && size_t(S.m_selev) < S.cmf.events.size();
+    bool chan = false;
+    if (ev) {
+        const bmp::CmfEvent& e = S.cmf.events[size_t(S.m_selev)];
+        chan = e.is_channel();
+        SetWindowTextW(S.m_delta, std::to_wstring(e.delta).c_str());
+        SetWindowTextW(S.m_d1, chan && !e.data.empty() ? std::to_wstring(e.data[0]).c_str() : L"");
+        SetWindowTextW(S.m_d2, chan && e.data.size() > 1 ? std::to_wstring(e.data[1]).c_str() : L"");
+        EnableWindow(S.m_d2, chan && e.data.size() > 1);
+    }
+    EnableWindow(S.m_delta, ev);
+    EnableWindow(S.m_d1, ev && chan);
+    EnableWindow(S.m_applyev, ev);
+    EnableWindow(S.m_delev, ev && !S.cmf.events[size_t(S.m_selev)].is_end());
+    const bool ins = S.cmf_ok && S.m_selins >= 0 && size_t(S.m_selins) < S.cmf.instruments.size();
+    for (int k = 0; k < 11; ++k) {
+        EnableWindow(S.m_ins[k], ins);
+        SetWindowTextW(S.m_ins[k], ins ? std::to_wstring(S.cmf.instruments[size_t(S.m_selins)][size_t(k)]).c_str() : L"");
+    }
+    EnableWindow(S.m_applyins, ins);
+    EnableWindow(S.m_tempo, S.cmf_ok);
+    EnableWindow(S.m_applytempo, S.cmf_ok);
+    EnableWindow(S.m_trans, S.cmf_ok);
+    EnableWindow(S.m_applytrans, S.cmf_ok);
+    if (S.cmf_ok) SetWindowTextW(S.m_tempo, std::to_wstring(S.cmf.ticks_per_second()).c_str());
+}
+
+void music_command(int id) {
+    if (!S.cmf_ok) return;
+    if (id == M_APPLYEV && S.m_selev >= 0) {
+        bmp::CmfEvent& e = S.cmf.events[size_t(S.m_selev)];
+        const int delta = get_int(S.m_delta), d1 = get_int(S.m_d1), d2 = e.data.size() > 1 ? get_int(S.m_d2) : 0;
+        if (delta < 0 || delta > 0x0FFFFFFF || (e.is_channel() && (d1 < 0 || d1 > 127 || d2 < 0 || d2 > 127))) {
+            set_status("Delta 0 bis 268435455, Werte 0 bis 127");
+            return;
+        }
+        if (uint32_t(delta) != e.delta) {
+            e.delta = uint32_t(delta);
+            e.delta_raw.clear();
+        }
+        if (e.is_channel()) {
+            e.data[0] = uint8_t(d1);
+            if (e.data.size() > 1) e.data[1] = uint8_t(d2);
+        }
+        music_commit("Ereignis übernommen");
+        music_fill_edits();
+    } else if (id == M_DELEV && S.m_selev >= 0 && size_t(S.m_selev) + 1 < S.cmf.events.size()) {
+        const size_t i = size_t(S.m_selev);
+        // the next event keeps its time: it takes over the delta; if it relied on running status it now needs its status byte
+        S.cmf.events[i + 1].delta += S.cmf.events[i].delta;
+        S.cmf.events[i + 1].delta_raw.clear();
+        S.cmf.events.erase(S.cmf.events.begin() + long(i));
+        music_commit("Ereignis gelöscht");
+        music_info();
+        music_fill_edits();
+    } else if (id == M_APPLYTEMPO) {
+        const int t = get_int(S.m_tempo);
+        if (t < 1 || t > 65535) {
+            set_status("Ticks je Sekunde 1 bis 65535 (Original: 96)");
+            return;
+        }
+        S.cmf.set_ticks_per_second(t);
+        music_commit("Tempo übernommen");
+        music_info();
+    } else if (id == M_APPLYTRANS) {
+        const int semis = get_int(S.m_trans, 0);
+        if (semis < -48 || semis > 48 || semis == 0) {
+            set_status("Transponieren um -48 bis 48 Halbtöne (nicht 0)");
+            return;
+        }
+        for (const bmp::CmfEvent& e : S.cmf.events)
+            if (e.is_channel() && (e.type() == 8 || e.type() == 9) && (e.data[0] + semis < 0 || e.data[0] + semis > 127)) {
+                set_status("Eine Note würde den Bereich 0 bis 127 verlassen");
+                return;
+            }
+        for (bmp::CmfEvent& e : S.cmf.events)
+            if (e.is_channel() && (e.type() == 8 || e.type() == 9)) e.data[0] = uint8_t(e.data[0] + semis);
+        music_commit("Transponiert");
+        music_fill_edits();
+    } else if (id == M_APPLYINS && S.m_selins >= 0) {
+        for (int k = 0; k < 11; ++k) {
+            const int v = get_int(S.m_ins[k]);
+            if (v < 0 || v > 255) {
+                set_status("Instrumentwerte 0 bis 255");
+                return;
+            }
+            S.cmf.instruments[size_t(S.m_selins)][size_t(k)] = uint8_t(v);
+        }
+        music_commit("Instrument übernommen");
+    }
+}
+
 // ---- save game values ---------------------------------------------------------------------------------------------------
 
 BmpSaveDoc::Table gv_table() {
@@ -1002,6 +1147,12 @@ void show_page(int page) {
          S.s_snd[3], S.s_author, S.s_applymisc, S.s_l[0], S.s_l[1], S.s_l[2], S.s_l[3], S.s_l[4], S.s_l[5], S.s_l[6], S.s_l[7], S.s_l[8], S.s_l[9]}, page == 5);
     vis({S.t_list, S.t_play, S.t_stop, S.t_export, S.t_replace, S.t_reset, S.t_info}, page == 6);
     vis({S.f_font, S.f_list, S.f_canvas, S.f_sample, S.f_info}, page == 7);
+    {
+        std::vector<HWND> mw = {S.m_instr, S.m_events, S.m_delta, S.m_d1, S.m_d2, S.m_applyev, S.m_delev, S.m_tempo, S.m_applytempo, S.m_trans, S.m_applytrans, S.m_applyins, S.m_info};
+        for (HWND h : S.m_ins) mw.push_back(h);
+        for (HWND h : S.m_l) mw.push_back(h);
+        for (HWND h : mw) ShowWindow(h, page == 9 ? SW_SHOW : SW_HIDE);
+    }
     vis({S.g_mode, S.g_list, S.g_apply, S.g_info}, page == 8);
     ShowWindow(S.g_sub, page == 8 && gv_table() == BmpSaveDoc::Table::Squad ? SW_SHOW : SW_HIDE);
     for (size_t k = 0; k < 24; ++k) {
@@ -1051,6 +1202,32 @@ void layout() {
         MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
         MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
         MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 9) {
+        MoveWindow(S.m_info, 4, top, W - 8, 20, TRUE);
+        MoveWindow(S.m_instr, 4, top + 26, 560, 280, TRUE);
+        const int rx = 576;
+        MoveWindow(S.m_l[0], rx, top + 28, 200, 18, TRUE);
+        for (int k = 0; k < 11; ++k) MoveWindow(S.m_ins[k], rx + (k % 6) * 90, top + 50 + (k / 6) * 28, 80, 22, TRUE);
+        MoveWindow(S.m_l[1], rx, top + 110, 540, 36, TRUE);
+        MoveWindow(S.m_applyins, rx, top + 150, 220, 26, TRUE);
+        MoveWindow(S.m_l[2], rx, top + 190, 150, 18, TRUE);
+        MoveWindow(S.m_tempo, rx + 150, top + 187, 70, 22, TRUE);
+        MoveWindow(S.m_applytempo, rx + 230, top + 184, 160, 26, TRUE);
+        MoveWindow(S.m_l[3], rx, top + 224, 150, 18, TRUE);
+        MoveWindow(S.m_trans, rx + 150, top + 221, 70, 22, TRUE);
+        MoveWindow(S.m_applytrans, rx + 230, top + 218, 200, 26, TRUE);
+        MoveWindow(S.m_l[4], rx, top + 252, W - rx - 8, 54, TRUE);
+        const int y = top + 316;
+        MoveWindow(S.m_events, 4, y, 760, top + ah - y - 4, TRUE);
+        const int ex = 776;
+        MoveWindow(S.m_l[5], ex, y + 3, 50, 18, TRUE);
+        MoveWindow(S.m_delta, ex + 50, y, 80, 22, TRUE);
+        MoveWindow(S.m_l[6], ex, y + 31, 50, 18, TRUE);
+        MoveWindow(S.m_d1, ex + 50, y + 28, 50, 22, TRUE);
+        MoveWindow(S.m_d2, ex + 106, y + 28, 50, 22, TRUE);
+        MoveWindow(S.m_applyev, ex, y + 62, 160, 26, TRUE);
+        MoveWindow(S.m_delev, ex, y + 94, 160, 26, TRUE);
+        MoveWindow(S.m_l[7], ex, y + 130, W - ex - 8, 110, TRUE);
     } else if (page == 8) {
         MoveWindow(S.g_mode, 4, top, 200, 200, TRUE);
         MoveWindow(S.g_sub, 212, top, 200, 200, TRUE);
@@ -1193,6 +1370,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id >= T_PLAY && id <= T_RESET) sound_command(id);
         else if ((id == G_MODE || id == G_SUB) && code == CBN_SELCHANGE) { gv_rebuild(); layout(); }
         else if (id == G_APPLY) gv_apply();
+        else if (id == M_APPLYEV || id == M_DELEV || id == M_APPLYTEMPO || id == M_APPLYTRANS || id == M_APPLYINS) music_command(id);
         else if (id == F_FONT && code == CBN_SELCHANGE) font_select_font();
         else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
         return 0;
@@ -1241,6 +1419,25 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
                 } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
                     t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.m_instr && S.cmf_ok && r < S.cmf.instruments.size()) {
+                    t = c == 0 ? std::to_wstring(r + 1) : std::to_wstring(S.cmf.instruments[r][size_t(c - 1)]);
+                } else if (nm->hwndFrom == S.m_events && S.cmf_ok && r < S.cmf.events.size() && r < S.m_time.size()) {
+                    const bmp::CmfEvent& e = S.cmf.events[r];
+                    wchar_t b[40];
+                    if (c == 0) t = std::to_wstring(r + 1);
+                    else if (c == 1) t = std::to_wstring(S.m_time[r]);
+                    else if (c == 2) t = std::to_wstring(e.delta);
+                    else if (c == 3) t = e.is_channel() ? std::to_wstring(e.channel()) : L"";
+                    else if (c == 4) {
+                        if (e.is_channel()) {
+                            const int ty = e.type();
+                            t = ty == 8 || (ty == 9 && e.data[1] == 0) ? L"Note aus" : ty == 9 ? L"Note an" : ty == 0xB ? L"Controller" : ty == 0xC ? L"Programm" : ty == 0xA ? L"Aftertouch" : ty == 0xD ? L"Kanaldruck" : L"Tonhöhe";
+                        } else {
+                            swprintf_s(b, e.is_end() ? L"Ende der Spur" : L"System (%02X)", e.status);
+                            t = b;
+                        }
+                    } else if (c == 5) t = e.is_channel() && !e.data.empty() ? ((e.type() == 8 || e.type() == 9) ? note_name(e.data[0]) : std::to_wstring(e.data[0])) : L"";
+                    else t = e.is_channel() && e.data.size() > 1 ? std::to_wstring(e.data[1]) : L"";
                 } else if (nm->hwndFrom == S.g_list && sv_ok() && r < BmpSaveDoc::rows(gv_table())) {
                     const auto tb = gv_table();
                     const auto& fd = BmpSaveDoc::fields(tb);
@@ -1294,6 +1491,12 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.b_list) {
                     S.b_sel = lv->iItem;
                     bilder_preview();
+                } else if (nm->hwndFrom == S.m_instr) {
+                    S.m_selins = lv->iItem;
+                    music_fill_edits();
+                } else if (nm->hwndFrom == S.m_events) {
+                    S.m_selev = lv->iItem;
+                    music_fill_edits();
                 } else if (nm->hwndFrom == S.g_list) {
                     S.g_sel = lv->iItem;
                     gv_fill_edits();
@@ -1399,7 +1602,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte", L"Musik"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1464,6 +1667,25 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
     S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
     ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
+    // music notes (the CMF of the sound document)
+    S.m_instr = make_list(M_INSTR, {{L"Nr", 40}, {L"20m", 44}, {L"20c", 44}, {L"40m", 44}, {L"40c", 44}, {L"60m", 44}, {L"60c", 44}, {L"80m", 44}, {L"80c", 44}, {L"E0m", 44}, {L"E0c", 44}, {L"C0", 44}});
+    S.m_events = make_list(M_EVENTS, {{L"Nr", 60}, {L"Zeit (Ticks)", 90}, {L"Delta", 60}, {L"Kanal", 56}, {L"Ereignis", 130}, {L"Wert 1", 100}, {L"Wert 2", 70}});
+    S.m_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, M_INFO);
+    const wchar_t* mlabels[8] = {L"Instrument (OPL-Registerwerte, Modulator m / Träger c)", L"Schreibweise: 20 = AM/Vibrato/Hüllkurve/Faktor, 40 = Lautstärke, 60 = Attack/Decay, 80 = Sustain/Release, E0 = Wellenform, C0 = Rückkopplung.",
+                                 L"Tempo (Ticks/s)", L"Transponieren (Halbtöne)", L"Der Editor prüft nur die Zahlenbereiche. Die Noten (Ereignisse) einzeln: Zeile wählen, Delta (Ticks bis zum Ereignis) und Werte ändern. Löschen schiebt die Zeit auf das nächste Ereignis.",
+                                 L"Delta", L"Wert 1/2", L"Bei Noten: Wert 1 = Tonhöhe (0 bis 127, 60 = C4), Wert 2 = Anschlagstärke (0 bei „Note an“ heißt „Note aus“). Bei Controllern: Nr. und Wert (0x66 = Marke, 0x67 = Schlagzeugmodus, 0x68/0x69 = Tonhöhenverschiebung); bei Programm: Instrument-Nr. (0 bis 11)."};
+    for (int k = 0; k < 8; ++k) S.m_l[k] = make(L"STATIC", mlabels[k], SS_LEFT, M_L0 + k);
+    for (int k = 0; k < 11; ++k) S.m_ins[k] = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, M_INS0 + k);
+    S.m_applyins = make(L"BUTTON", L"Instrument übernehmen", BS_PUSHBUTTON | WS_TABSTOP, M_APPLYINS);
+    S.m_delta = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, M_DELTA);
+    S.m_d1 = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, M_D1);
+    S.m_d2 = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, M_D2);
+    S.m_applyev = make(L"BUTTON", L"Ereignis übernehmen", BS_PUSHBUTTON | WS_TABSTOP, M_APPLYEV);
+    S.m_delev = make(L"BUTTON", L"Ereignis löschen", BS_PUSHBUTTON | WS_TABSTOP, M_DELEV);
+    S.m_tempo = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, M_TEMPO);
+    S.m_applytempo = make(L"BUTTON", L"Tempo übernehmen", BS_PUSHBUTTON | WS_TABSTOP, M_APPLYTEMPO);
+    S.m_trans = make(L"EDIT", L"", WS_BORDER | WS_TABSTOP, M_TRANS);
+    S.m_applytrans = make(L"BUTTON", L"Alle Noten transponieren", BS_PUSHBUTTON | WS_TABSTOP, M_APPLYTRANS);
     // save game values
     S.g_mode = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, G_MODE);
     for (const wchar_t* t : {L"Manager (4)", L"Vereine (200)", L"Spieler (151)", L"Kader (25 Plätze)"}) SendMessageW(S.g_mode, CB_ADDSTRING, 0, LPARAM(t));
@@ -1546,6 +1768,23 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     if (S.sn->count()) select_row(S.t_list, 0);
     font_select_font();
     gv_rebuild();
+    if (S.sn && S.sn->count() > BmpSoundDoc::kVoices) {   // the title music of the sound document
+        try {
+            S.cmf = bmp::parse_cmf(S.sn->file_bytes(BmpSoundDoc::kVoices));
+            S.cmf_ok = true;
+        } catch (const std::exception&) {
+            S.cmf_ok = false;
+        }
+    }
+    music_times();
+    ListView_SetItemCountEx(S.m_instr, S.cmf_ok ? int(S.cmf.instruments.size()) : 0, 0);
+    ListView_SetItemCountEx(S.m_events, S.cmf_ok ? int(S.cmf.events.size()) : 0, 0);
+    if (S.cmf_ok) {
+        select_row(S.m_instr, 0);
+        select_row(S.m_events, 0);
+    }
+    music_info();
+    music_fill_edits();
     {   // EDDI_BMP_SAVE=<file>: open this save game at start (used by the automated screenshots)
         wchar_t path[MAX_PATH];
         if (GetEnvironmentVariableW(L"EDDI_BMP_SAVE", path, MAX_PATH) > 0) {

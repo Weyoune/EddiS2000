@@ -364,7 +364,7 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
   von den 162 Dateien packt der Editor 155 Byte für Byte genauso; bei 7 (6 Vollbilder und 1 Sprite) trennt die Originaldatei lange Läufe anders (vermutlich mit einem anderen Programm erzeugt), das Bild bleibt
   in jedem Fall gleich. Unveränderte Bilder werden nicht neu geschrieben, beim Speichern entsteht je Bild einmalig `.bak`. `WAPPEN*.LBM` (IFF-Vorlagen für den Import im Team-Programm) werden nicht gelesen; Wappen
   kommen aus PNG. Die Wappennummer (Bild) eines Vereins ändert man auf der Seite „Vereine“.
-- Geplant (noch nicht enthalten): Bearbeiten der Musiknoten; weitere Spielstandfelder, die auch im Port noch nicht gedeutet sind.
+- Geplant (noch nicht enthalten): Wiedergabe der FM-Musik (OPL2-Nachbau); weitere Spielstandfelder, die auch im Port noch nicht gedeutet sind.
 
 ### Torszenen (BMP)
 
@@ -390,7 +390,7 @@ Formate nach `docs/re/voc.md` und `cmf.md` des Ports bundesliga-manager-rs. `DIG
 - **Abspielen** (Windows), **als WAV speichern** (8 Bit, Mono, mit der Abtastrate des Platzes: 10000 oder 20000 Hz).
 - **Durch WAV ersetzen**: PCM-WAV mit 8 oder 16 Bit, Mono oder Stereo, beliebige Rate; der Ton wird auf die Rate des Platzes umgerechnet (linear), auf die Länge gebracht (zu lang = abgeschnitten, zu kurz = Stille)
   und in den Block des Platzes geschrieben. Alle anderen Bytes (Kopf, Wiederholungsblock des Publikums, Endekennzeichen) bleiben (im Test geprüft: es ändern sich nur Samplebytes des gewählten Platzes).
-- **Titelmusik**: als Datei speichern oder durch eine andere CMF-Datei ersetzen (Kennung „CTMF“ wird geprüft). Die Noten (MIDI-ähnliche Befehle für den FM-Chip) lassen sich hier nicht bearbeiten.
+- **Titelmusik**: als Datei speichern oder durch eine andere CMF-Datei ersetzen (Kennung „CTMF“ wird geprüft). Die Noten bearbeitet die Seite „Musik“ (siehe unten).
 - Strg+S schreibt; beim ersten Mal entsteht `.bak`. **Nicht geprüft:** dass das Spiel einen ersetzten Ton abspielt; die Wiedergabe der Titelmusik und der Töne im Spiel geschieht mit Sound-Blaster-Treiber (im DOSBox-Aufbau der Sammler-Box).
 
 ### Schriften (BMP)
@@ -424,3 +424,17 @@ Oben wählt man die Tabelle, links die Zeile, rechts ändert man die Zahlen und 
 - Geprüft wird nur der Zahlenbereich des Feldes (Byte 0 bis 255, 32-Bit-Zahlen mit Vorzeichen), **nicht der Sinn**: ein Kader mit doppelter Spieler-Nr. oder ein Kontostand von mehreren Milliarden kann das Spiel durcheinanderbringen.
   Der Kontostand wird in DM als 32-Bit-Zahl gespeichert. Bearbeitete Spielstände zuerst an einer Kopie ausprobieren; das Spiel lehnt außerdem einen Spielstand ab, dessen Nummer in der laufenden Sitzung schon geladen wurde.
 - Die Stadionwerte heißen nach dem Port: Eintrag 4 Flutlicht, 5 Anzeigetafel, 6 Zustand, 7 Komfort (die ersten drei sind Größenwerte); es werden die aktuellen Werte bearbeitet, nicht die im Bau befindlichen.
+
+### Musik (BMP)
+
+Die Seite „Musik“ zerlegt `SOUND\BM2TITLE.CMF` (Creative Music File, nach `docs/re/cmf.md` des Ports bundesliga-manager-rs): 12 FM-Instrumente (je 16 Byte OPL-Registerwerte), danach eine MIDI-ähnliche Spur ohne
+„MTrk“-Kopf (hier 7871 Ereignisse, davon 3926 Noten, 18761 Ticks bei 96 Ticks je Sekunde = 195 Sekunden). Die unveränderte Datei wird Byte für Byte zurückgeschrieben (geprüft), einschließlich
+Running Status und Längenangaben.
+
+- **Ereignisliste:** Nr., Zeit, Delta, Kanal, Ereignis (Note an/aus, Controller, Programm, System), Werte (bei Noten die Tonhöhe mit Namen, zum Beispiel „45 A2“, und die Anschlagstärke). Zeile wählen, **Delta** und
+  **Werte** ändern (0 bis 127), „Ereignis übernehmen“; **Ereignis löschen** schiebt die Zeit auf das nächste Ereignis (die Zeitpunkte der übrigen bleiben).
+- **Instrumente:** die 11 Registerwerte (Modulator m und Träger c: 20, 40, 60, 80, E0 und C0) ändern.
+- **Tempo** (Ticks je Sekunde, im Original 96) und **alle Noten transponieren** (±48 Halbtöne, nur wenn keine Note den Bereich 0 bis 127 verlässt).
+- Änderungen gehen sofort in die Seite „Töne“ (Titelmusik, ganze Datei); Strg+S schreibt `BM2TITLE.CMF` (beim ersten Mal `.bak`).
+- Es gibt **keine Wiedergabe**: die Musik ist für den FM-Chip (OPL2) geschrieben und der Editor enthält keinen Nachbau. Zum Hören bitte im Spiel (DOSBox mit Sound-Blaster-Emulation) starten.
+  Nicht geprüft: dass das Spiel eine geänderte Musik spielt; der Treiber des Spiels erwartet, dass die Spur mit dem Ende-Ereignis (FF 2F) endet, das der Editor nicht löschen lässt.

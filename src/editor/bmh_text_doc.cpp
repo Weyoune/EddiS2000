@@ -237,3 +237,31 @@ bool BmhTextDoc::redo() {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+bool BmhTextDoc::load_reference(const std::filesystem::path& file) {
+    try {
+        em::Bytes d = em::read_file(file);
+        if (d.size() < 8) throw em::FormatError("Datei zu kurz");
+        std::vector<std::string> v;
+        size_t at = 7;
+        while (at < d.size()) {
+            size_t end = at;
+            while (end < d.size() && d[end] != 0) ++end;
+            if (end >= d.size()) break;
+            v.emplace_back(reinterpret_cast<const char*>(d.data() + at), end - at);
+            at = end + 1;
+        }
+        if (v.size() < 1382) throw em::FormatError("weniger als 1382 Texte");
+        reference_ = std::move(v);
+        reference_file_ = file.filename().string();
+    } catch (const std::exception& e) {
+        status_ = file.filename().string() + ": " + e.what();
+        return false;
+    }
+    revision_++;
+    return true;
+}
+
+} // namespace eddi

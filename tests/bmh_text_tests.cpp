@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "editor/bmh_text_doc.hpp"
+#include "editor/text_hints.hpp"
 
 namespace fs = std::filesystem;
 static int failures = 0;
@@ -56,6 +57,22 @@ int main(int argc, char** argv) {
     CHECK(now[0] == orig[0] && std::equal(orig.begin() + 3, orig.begin() + 7, now.begin() + 3));
     CHECK(e.reset(0) == false);
     CHECK(e.set_text(5, "x") && e.reset(5) && !e.changed(5));
+
+    // help table: one entry per text, groups add up, names split into words
+    CHECK(eddi::text_hint_count() == e.count());
+    CHECK(std::string(eddi::text_hint(0).name) == "homeLabel" && std::string(eddi::text_hint(0).kind) == "label");
+    size_t sum = 0;
+    for (const auto& g : eddi::hint_groups()) sum += g.count;
+    CHECK(sum == eddi::text_hint_count() && eddi::hint_groups().size() > 100);
+    CHECK(eddi::hint_group_key(0) == "home" && eddi::group_title("transfer") == "Transfermarkt");
+    CHECK(eddi::name_words("pairingsButtonStrengths") == "pairings Button Strengths");
+    CHECK(!eddi::kind_title("message").empty() && eddi::text_hint(99999).name[0] == 0);
+    size_t unknown = 0;
+    for (const auto& g : eddi::hint_groups()) unknown += g.title == g.key;
+    std::printf("   %zu groups, %zu without a German title\n", eddi::hint_groups().size(), unknown);
+
+    // a reference file (the same file serves as one here)
+    CHECK(e.load_reference(tmp / "TEXTD.BLK") && e.has_reference() && e.reference_display(0) == e.display(0) && !e.load_reference(tmp / "nothing.blk"));
     fs::remove_all(tmp);
     std::printf(failures ? "%d failures\n" : "bmh text tests ok\n", failures);
     return failures ? 1 : 0;

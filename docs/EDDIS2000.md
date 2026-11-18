@@ -196,3 +196,17 @@ Zahl) und danach die Texte mit 0-Byte getrennt (Format: OpenBMH `docs/formats/TE
   Länge eines solchen Textes, kann das Folgen haben (OpenBMH: `TextDb::raw`). Beim Ändern von Texten mit Platzhaltern
   (zum Beispiel `%`) lieber Länge und Zeichen beibehalten.
 - Eine unveränderte Datei wird nicht neu geschrieben; sonst entsteht einmalig `TEXTD.BLK.bak`.
+
+### Hilfe zu den Texten
+
+- **Bereich**: Die Spalte „Bereich“ und das Auswahlfeld daneben gruppieren die Texte (zum Beispiel Bank, Stadion,
+  Transfermarkt, Verträge, Fehlermeldungen; 133 Bereiche). Die Suche findet auch den Bereich und den vorgeschlagenen Namen.
+- **Hilfefeld** unter den Schaltflächen: Bereich, vorgeschlagener Name des Textes (zum Beispiel `bankButtonWithdraw`), die
+  Art (Beschriftung, Meldung, Textbaustein, Dialogtext, Dateiname, leer) und, wo bekannt, eine kurze englische Angabe zur
+  Verwendung. Textbausteine setzt das Spiel mit anderen Teilen oder Zahlen zusammen: dort Länge und Platzhalter erhalten.
+- **Vergleich**: „Vergleichsdatei laden…“ zeigt zu jedem Text den Text einer zweiten Datei (zum Beispiel der englischen
+  `TEXTE.BLK`) schreibgeschützt daneben, zum Übersetzen oder Abgleichen. Liegt eine `TEXTE.BLK` im Spielordner, wird sie
+  automatisch geladen.
+- Die Namen, Arten und Hinweise stammen aus dem Textverzeichnis von OpenBMH (`docs/formats/TEXTD_INVENTORY.md`), das sie aus
+  dem Programm abgeleitet hat. Die deutschen Bereichsnamen sind eine Deutung dieser Namen, keine Dokumentation des Spiels.
+  Spieltexte selbst sind nicht im Editor enthalten. Neu erzeugen: `perl tools/gen_text_hints.pl <textd_inventory.csv> > src/editor/text_hints.inc`.

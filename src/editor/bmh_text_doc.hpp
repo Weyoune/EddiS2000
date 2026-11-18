@@ -37,6 +37,12 @@ public:
     bool changed(size_t i) const { return strings_.at(i) != original_.at(i); }
     size_t changed_count() const;
 
+    // A second file (for example the English TEXTE.BLK) for a side by side look; read only
+    bool load_reference(const std::filesystem::path& file);
+    bool has_reference() const { return !reference_.empty(); }
+    std::string reference_display(size_t i) const { return i < reference_.size() ? to_display(reference_[i]) : std::string(); }
+    const std::string& reference_name() const { return reference_file_; }
+
     // Sets a text from its editing form; false and status() if it contains characters the game cannot show
     bool set_text(size_t i, const std::string& edited);
     bool reset(size_t i);       // back to the text of the file as it was loaded
@@ -57,6 +63,8 @@ private:
     std::string file_;
     em::Bytes header_;   // 7 bytes
     std::vector<std::string> strings_, original_;
+    std::vector<std::string> reference_;
+    std::string reference_file_;
     std::string tail_;   // bytes after the last NUL (normally none)
     size_t buffer_size_ = 0;
     bool dirty_ = false;

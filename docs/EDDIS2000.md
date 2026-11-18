@@ -284,3 +284,14 @@ Entpacker ist in `src/formats/bm98_allf.cpp` nachgebaut; alle 279 lesbaren Wappe
 falsche Prüfsumme (das Spiel lehnt sie ebenfalls ab) und bleibt unlesbar. Der eigene Packer ist ein einfacher
 Greedy-Packer (kleiner als roh, größer als das Original); sein Ergebnis wird beim Speichern wieder entpackt und verglichen.
 Ungeänderte Bilder werden Byte für Byte aus der Originaldatei zurückgeschrieben. Test: `allf_tests <Spielordner> [Ordner für BMP-Abzüge]`.
+
+### ALPHA-Überlagerungen (`GRAFIK\ALPHA<n>.IMG`)
+
+Auch diese Dateien („IMAG“, Menü- und Fensterhintergründe, Balken) werden mit dem Entpacker des Spiels gelesen (`sub_40DC84`,
+dasselbe Packverfahren wie bei ALLF). Entpackt sind es fünf Teile je Pixel: eine 8-Bit-Alpha-Ebene (Stufen 0 bis 15), danach das
+Farbbild als RGB555 und als RGB565. Die Bildgröße steht nicht in der Datei, das Spiel kennt sie je Dateinummer (Tabelle in der EXE,
+im Editor nachgebaut). Alle 40 lesbaren Dateien von BM98 und BM97 entpacken. Bearbeitet werden nur Dateien mit bekannter Größe
+(beim Ersetzen werden beide Farbebenen geschrieben, die Alpha-Ebene bleibt); bei den anderen (zum Beispiel `ALPHA15` bis `ALPHA19`,
+bei denen die Tabelle nicht zu den Daten passt) wird die Form nur geschätzt und das Bild nur angezeigt und exportiert. Andere `.IMG`-Dateien
+sind kein IMAG: `SPIESTAT.IMG` ist ein ALLF und erscheint bei „GRAFIK (Bilder)“; `STADION.IMG`, `SPKO0.IMG`, `HAND.IMG`, `KARTEN.IMG`
+und `ALPHA41.IMG` (roher Block ohne Kennung) sind nicht entschlüsselt.

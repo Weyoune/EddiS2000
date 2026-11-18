@@ -4,7 +4,7 @@
 // the picture files in GRAFIK\*.ALL (see formats/bm98_allf.hpp for the format). Pictures are decoded when they are first needed. An
 // edit changes the RGB565 image and derives the RGB555 copy from it (the game keeps both and shows the one that fits the display); a
 // changed image that was packed in the file is packed again. The colour 0x07E0 (pure green) is the key colour the game treats as
-// transparent. Pictures with only an 8 bit image are shown but not edited. No user interface.
+// transparent. Pictures with only an 8 bit image, and ALPHA overlays whose size is not known, are shown but not edited. In the overlays (IMAG: 8 bit alpha plane plus RGB555 and RGB565 colour) an edit changes the two colour planes; the alpha plane stays. No user interface.
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -18,7 +18,7 @@ namespace eddi {
 class Bm98AllDoc {
 public:
     explicit Bm98AllDoc(const std::filesystem::path& game_folder) : root_(game_folder) {}
-    static const std::vector<std::string>& folders();      // "WAPPEN", "FASTGFX", "GRAFIK"
+    static const std::vector<std::string>& folders();      // "WAPPEN", "FASTGFX", "GRAFIK" (ALLF files named .ALL or .IMG), "GRAFIK (Überlagerungen)" = ALPHA<n>.IMG (IMAG)
     static constexpr uint16_t kKey = 0x07E0;
 
     bool load(size_t folder);                                // lists the ALLF files of a folder (pictures are decoded later)
@@ -30,6 +30,7 @@ public:
     int height(size_t i) const { return files_.at(i).h; }
     bool readable(size_t i);                                 // false if the picture cannot be decoded
     bool editable(size_t i);                                 // has a 16 bit image
+    bool size_known(size_t i) const { return files_.at(i).size_known; }
     bool changed(size_t i) const;
     std::vector<uint8_t> export_bgra(size_t i);              // key colour gets alpha 0
     bool import_bgra(size_t i, const uint8_t* bgra, int w, int h);  // alpha < 128 becomes the key colour
@@ -43,6 +44,8 @@ private:
         int w = 0, h = 0;
         bool tried = false, ok = false;
         std::unique_ptr<bm98::AllfPicture> pic;
+        std::unique_ptr<bm98::ImagPicture> imag;   // ALPHA<n>.IMG (IMAG) instead of an ALLF picture
+        bool imag_kind = false, size_known = true;
         bm98::Bytes original;  // the file as read, to write the changed file against
     };
     bool ensure(size_t i);

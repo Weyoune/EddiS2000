@@ -198,6 +198,37 @@ int main(int argc, char** argv) {
         std::printf("   %s: %zu files, first %s %d x %d, file %zu -> %zu bytes\n", sub, ae.count(), ae.name(0).c_str(), ae.width(0), ae.height(0), before.size(), after.size());
         fs::remove_all(w);
     }
+    // ALPHA overlays (IMAG): known size editable, unknown size read-only
+    if (fs::is_directory(fs::path(argv[1]) / "GRAFIK")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_ovl";
+        fs::remove_all(w);
+        fs::create_directories(w / "GRAFIK");
+        for (const char* nm : {"ALPHA12.IMG", "ALPHA13.IMG", "ALPHA0.IMG"})
+            if (fs::exists(fs::path(argv[1]) / "GRAFIK" / nm)) fs::copy_file(fs::path(argv[1]) / "GRAFIK" / nm, w / "GRAFIK" / nm);
+        eddi::Bm98AllDoc od(w);
+        CHECK(od.load(3) && od.count() >= 2);
+        size_t known = 0, unknown = 0;
+        for (size_t i = 0; i < od.count(); ++i) {
+            CHECK(od.readable(i) && !od.export_bgra(i).empty());
+            if (od.size_known(i)) {
+                ++known;
+                CHECK(od.editable(i));
+                std::vector<uint8_t> blue(4 * 4 * 4, 0);
+                for (size_t k = 0; k < blue.size(); k += 4) blue[k] = 255, blue[k + 3] = 255;
+                CHECK(od.import_bgra(i, blue.data(), 4, 4) && od.changed(i));
+            } else {
+                ++unknown;
+                CHECK(!od.editable(i));
+            }
+        }
+        CHECK(known >= 1 && od.dirty() && od.save() && !od.dirty());
+        eddi::Bm98AllDoc oe(w);
+        CHECK(oe.load(3));
+        for (size_t i = 0; i < oe.count(); ++i)
+            if (oe.size_known(i)) CHECK(oe.export_bgra(i)[0] == 255 && fs::exists(w / "GRAFIK" / (oe.name(i) + ".bak")));
+        std::printf("   overlays: %zu known size, %zu unknown\n", known, unknown);
+        fs::remove_all(w);
+    }
     // WAV sounds: scan, header info, replace with .bak
     if (fs::is_directory(fs::path(argv[1]) / "SOUNDS")) {
         fs::path w = fs::temp_directory_path() / "eddi_bm98_wav";

@@ -55,3 +55,31 @@ Bytes encode_allf(const AllfPicture& pic);    // unchanged images keep their ori
 uint16_t rgb565_to_555(uint16_t v);
 
 } // namespace bm98
+
+namespace bm98 {
+
+// "IMAG" files (GRAFIK\ALPHA<n>.IMG): overlay pictures of the game. Layout (BM98.EXE sub_40DC84):
+//   "IMAG", u32 = file size - 9, u8 packed flag; flag 0: the data follows at 0x09; flag 1: a pack header h0 h1 h2 (3 x u32, as in ALLF),
+//   12 more bytes, then h2 packed bytes (same backward LZ as ALLF). The unpacked data has five planes' worth of bytes for w * h pixels:
+//   8 bit alpha (0..15, w*h bytes), then the colour image as RGB555 (2*w*h) and as RGB565 (2*w*h). The picture size is not in the file;
+//   the game knows it per file number (table in sub_48B867, reproduced in imag_size()).
+struct ImagPicture {
+    int width = 0, height = 0;
+    bool packed = false;
+    Bytes skipped;           // the 12 bytes behind the pack header, kept as read
+    Bytes data;              // 5 * w * h bytes: alpha, rgb555, rgb565
+    Bytes original_data;
+    bool changed() const { return data != original_data; }
+    uint8_t* alpha() { return data.data(); }
+    uint8_t* rgb555() { return data.data() + size_t(width) * size_t(height); }
+    uint8_t* rgb565() { return data.data() + 3 * size_t(width) * size_t(height); }
+};
+
+// Size of ALPHA<file>.IMG's picture, false if the file number is not in the game's table.
+bool imag_size(int file_number, int& width, int& height);
+// Reads the picture; if the size is unknown pass width = height = 0 to let it be derived from the data size when `file_number` is not in the table
+// (then width = data size / 5 and height = 1, i.e. not a real picture size).
+ImagPicture decode_imag(const Bytes& file, int width, int height);
+Bytes encode_imag(const ImagPicture& pic, const Bytes& original);
+
+} // namespace bm98

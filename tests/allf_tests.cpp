@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ALLF pictures of BM97/98 (argument: game folder; optional second argument: folder for BMP dumps of the first pictures).
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -83,6 +84,41 @@ int main(int argc, char** argv) {
         }
         std::printf("   %s: %zu pictures read, %zu not\n", sub, ok, bad);
         if (std::string(sub) == "WAPPEN") CHECK(bad == 0 || ok > 0);
+    }
+    // IMAG overlay pictures
+    {
+        fs::path dir = fs::path(argv[1]) / "GRAFIK";
+        size_t ok = 0, unknown = 0, bad = 0, dumped_img = 0;
+        if (fs::is_directory(dir))
+            for (auto& e : fs::directory_iterator(dir)) {
+                std::string ext = e.path().extension().string();
+                if (ext != ".IMG" && ext != ".img") continue;
+                auto raw = em::read_file(e.path());
+                std::string stem = e.path().stem().string();
+                int n = std::atoi(stem.c_str() + 5), w = 0, h = 0;
+                bool known = bm98::imag_size(n, w, h);
+                unknown += !known;
+                try {
+                    auto pic = bm98::decode_imag(raw, w, h);
+                    ++ok;
+                    CHECK(bm98::encode_imag(pic, raw) == raw);
+                    if (known && pic.packed && ok % 3 == 0) {
+                        bm98::ImagPicture q = pic;
+                        q.data[0] ^= 1;  // force a re-encode with our own packer
+                        auto again = bm98::decode_imag(bm98::encode_imag(q, raw), w, h);
+                        CHECK(again.data == q.data);
+                    }
+                    if (known && !dump.empty() && dumped_img < 4 && w * h > 4000) {
+                        fs::create_directories(dump);
+                        write_bmp(dump / ("IMG_" + stem + ".bmp"), bm98::Bytes(pic.data.begin() + long(3 * w * h), pic.data.end()), w, h);
+                        ++dumped_img;
+                    }
+                } catch (const std::exception& ex) {
+                    ++bad;
+                    std::printf("   GRAFIK/%s: %s\n", e.path().filename().string().c_str(), ex.what());
+                }
+            }
+        std::printf("   IMG: %zu pictures read, %zu failed, %zu without known size\n", ok, bad, unknown);
     }
     std::printf("   %zu files, %zu with packed 16 bit images, %zu repack checks\n", files, packed, repacked);
     std::printf(failures ? "%d failures\n" : "allf tests ok\n", failures);

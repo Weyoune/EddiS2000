@@ -1186,7 +1186,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     pcx_preview();
     // icon sheets
     S.y_folder = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, Y_FOLDER);
-    for (const wchar_t* t : {L"WAPPEN (Vereinswappen)", L"FASTGFX (Symbole)", L"GRAFIK (Bilder)"}) SendMessageW(S.y_folder, CB_ADDSTRING, 0, LPARAM(t));
+    for (const wchar_t* t : {L"WAPPEN (Vereinswappen)", L"FASTGFX (Symbole)", L"GRAFIK (Bilder)", L"GRAFIK (ALPHA-Überlagerungen)"}) SendMessageW(S.y_folder, CB_ADDSTRING, 0, LPARAM(t));
     SendMessageW(S.y_folder, CB_SETCURSEL, 0, 0);
     S.y_list = make_list(Y_LIST, {{L"Datei", 120}, {L"Größe", 100}});
     S.y_pic = make(L"EddiBm98Pic2", L"", WS_BORDER, Y_PIC);

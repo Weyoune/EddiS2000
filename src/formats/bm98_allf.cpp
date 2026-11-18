@@ -209,3 +209,70 @@ Bytes encode_allf(const AllfPicture& pic) {
 }
 
 } // namespace bm98
+
+namespace bm98 {
+
+bool imag_size(int n, int& w, int& h) {
+    struct E { int file, w, h; };
+    static const E table[] = {
+        {2, 80, 96}, {3, 80, 96}, {5, 80, 80}, {4, 64, 80}, {6, 56, 72}, {7, 56, 72}, {9, 56, 72}, {8, 56, 72}, {10, 96, 18}, {11, 320, 32},
+        {12, 64, 32}, {13, 218, 286}, {14, 218, 286},  // files 15..22 are 34 x 34 in the game table but the data of 15..19 does not fit: left out, shown with a guessed shape
+        
+        {23, 64, 60}, {24, 64, 60}, {25, 64, 64}, {26, 64, 64}, {28, 200, 144}, {29, 640, 480}, {30, 64, 48},
+        {31, 436, 311}, {32, 32, 64}, {33, 256, 100}, {34, 259, 119}, {35, 260, 100}, {36, 118, 248}, {37, 320, 32}, {38, 272, 34},
+        {39, 336, 32}, {40, 218, 132}, {41, 640, 480}, {42, 640, 480}};
+    for (const E& e : table)
+        if (e.file == n) return w = e.w, h = e.h, true;
+    return false;
+}
+
+ImagPicture decode_imag(const Bytes& f, int width, int height) {
+    if (f.size() < 9 || std::memcmp(f.data(), "IMAG", 4) != 0) throw em::FormatError("keine IMAG-Datei");
+    if (size_t(em::le32(f, 4)) + 9 != f.size()) throw em::FormatError("IMAG: Längenfeld passt nicht zur Dateigröße");
+    ImagPicture pic;
+    Bytes data;
+    if (f[8]) {
+        if (f.size() < 9 + 24) throw em::FormatError("IMAG: Kopf abgeschnitten");
+        uint32_t h0 = em::le32(f, 9), h1 = em::le32(f, 13), h2 = em::le32(f, 17);
+        if (size_t(h2) + 9 + 24 > f.size() || h1 > (64u << 20)) throw em::FormatError("IMAG: Packkopf passt nicht");
+        pic.skipped.assign(f.begin() + 21, f.begin() + 33);
+        Bytes packed(f.begin() + 33, f.begin() + long(33 + size_t(h2)));
+        data = unpack_backward(packed, h1, h0);
+        pic.packed = true;
+    } else {
+        data.assign(f.begin() + 9, f.end());
+    }
+    if (width <= 0 || height <= 0) {  // unknown size: the data size gives w * h
+        width = int(data.size() / 5);
+        height = 1;
+    }
+    if (data.size() != 5 * size_t(width) * size_t(height)) throw em::FormatError("IMAG: Datengröße passt nicht zur Bildgröße");
+    pic.width = width;
+    pic.height = height;
+    pic.data = data;
+    pic.original_data = std::move(data);
+    return pic;
+}
+
+Bytes encode_imag(const ImagPicture& pic, const Bytes& original) {
+    if (!pic.changed()) return original;
+    Bytes out = {'I', 'M', 'A', 'G'};
+    Bytes body;
+    if (pic.packed) {
+        Bytes packed = pack_backward(pic.data);
+        push32(body, 0);
+        push32(body, uint32_t(pic.data.size()));
+        push32(body, uint32_t(packed.size()));
+        Bytes skip = pic.skipped.size() == 12 ? pic.skipped : Bytes(12, 0);
+        body.insert(body.end(), skip.begin(), skip.end());
+        body.insert(body.end(), packed.begin(), packed.end());
+    } else {
+        body = pic.data;
+    }
+    push32(out, uint32_t(body.size()));  // the size field is the file size minus the 9 byte header
+    out.push_back(pic.packed ? 1 : 0);
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+} // namespace bm98

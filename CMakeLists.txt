@@ -64,6 +64,12 @@ endif()
 
 # Windows front end: native Win32 with Common Controls 6
 if(WIN32)
+    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/em_editor.manifest)
+    target_compile_definitions(eddis2000 PRIVATE UNICODE _UNICODE)
+    target_link_libraries(eddis2000 PRIVATE eddi_bmh)
+    install(TARGETS eddis2000 RUNTIME DESTINATION .)
+endif()
+if(WIN32)
     add_executable(em_editor WIN32 src/editor/win_main.cpp src/editor/em_editor.manifest)
     target_compile_definitions(em_editor PRIVATE UNICODE _UNICODE)
     target_link_libraries(em_editor PRIVATE em_editor_lib)

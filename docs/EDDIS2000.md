@@ -254,7 +254,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 - `GFX.BIN` ist 51 MB groß. Beim ersten Speichern entsteht eine Sicherungskopie `GFX.BIN.bak` (gleich groß), danach werden nur
   die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
   Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
-- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: einige `ALPHA*.IMG` (Größe oder Aufbau unbekannt),
+- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: `ALPHA1.IMG` (kein Ladecode gefunden),
   die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.
@@ -323,3 +323,18 @@ Alle erscheinen auf der Seite „Bilder (ALL)“ unter „GRAFIK (Rohbilder)“ 
 Beim Ersetzen wird in der Containerdatei nur der Bereich des Bildes geändert (getestet: bei SPPIC.BIN und STADION.IMG ändern sich nur Bytes des
 gewählten Bildes, die Dateigröße bleibt); die RGB555-Fassung wird mitgeführt. `SPPIC.BIN` ist 9,5 MB, die Sicherung `.bak` entsteht beim ersten Speichern.
 Offen bleiben: `ALPHA0.IMG` (kein Bild im Format Breite mal Höhe, das Spiel liest Kacheln zu 4096 Byte) und `ALPHA1.IMG`, `ALPHA50.IMG`, `ALPHA51.IMG` (Größen unbekannt, nur Anzeige geschätzt).
+
+### Kacheln (`ALPHA0.IMG`, `ALPHA50.IMG`, `ALPHA51.IMG`)
+
+Diese drei IMAG-Dateien enthalten keine Bilder im Format „Breite mal Höhe mal fünf Ebenen“, sondern Kacheln. Die Anordnung steht in den Ladefunktionen
+des Spiels (`sub_4A030E`, `sub_4A18BF`, `sub_48E9DB`) und wurde an den entpackten Größen geprüft (40960, 62720 und 400 Byte):
+
+| Datei | Inhalt |
+|---|---|
+| `ALPHA0.IMG` | 64 x 64: zwei 8-Bit-Masken, danach zwei Knopfbilder (zum Beispiel der Fußball) je als RGB565 und RGB555 |
+| `ALPHA50.IMG` | zwei 8-Bit-Streifen 98 x 320 |
+| `ALPHA51.IMG` | ein 8-Bit-Bild 20 x 20 (eine weiche Maske) |
+
+Auf der Seite „Bilder (ALL)“ unter „GRAFIK (Kacheln ALPHA0, 50, 51)“. 8-Bit-Kacheln sind Stufen (0 bis 15, gezeigt als Grau, beim Ersetzen aus Graustufen zurückgerechnet);
+bei den Knöpfen wird die RGB555-Fassung mitgeführt. Beim Speichern wird die IMAG-Datei neu gepackt (kleiner als roh, größer als das Original), gelesen und verglichen.
+Die Bedeutung der Masken (Überblendung im Spiel) ist vermutet. `ALPHA1.IMG` (253440 Byte entpackt) wird im gefundenen Code nirgends geladen und bleibt bei den Überlagerungen mit geschätzter Form.

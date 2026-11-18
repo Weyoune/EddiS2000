@@ -310,6 +310,27 @@ int main(int argc, char** argv) {
         std::printf("   raw pictures: %zu in folder 4, 2600 portraits\n", rd.count());
         fs::remove_all(w);
     }
+    // ALPHA0 / ALPHA50 / ALPHA51 tiles (packed IMAG containers)
+    if (fs::exists(fs::path(argv[1]) / "GRAFIK" / "ALPHA0.IMG")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_tiles";
+        fs::remove_all(w);
+        fs::create_directories(w / "GRAFIK");
+        for (const char* nm : {"ALPHA0.IMG", "ALPHA50.IMG", "ALPHA51.IMG"})
+            if (fs::exists(fs::path(argv[1]) / "GRAFIK" / nm)) fs::copy_file(fs::path(argv[1]) / "GRAFIK" / nm, w / "GRAFIK" / nm);
+        eddi::Bm98AllDoc td(w);
+        CHECK(td.load(6) && td.count() == 7);
+        std::vector<uint8_t> grey(8 * 8 * 4, 128);
+        for (size_t k = 3; k < grey.size(); k += 4) grey[k] = 255;
+        const auto before_mask = td.export_bgra(0);
+        CHECK(td.import_bgra(3, grey.data(), 8, 8) && td.import_bgra(0, grey.data(), 8, 8) && td.dirty());
+        CHECK(td.save() && !td.dirty() && fs::exists(w / "GRAFIK" / "ALPHA0.IMG.bak"));
+        eddi::Bm98AllDoc te(w);
+        CHECK(te.load(6) && te.count() == 7 && te.export_bgra(3) == td.export_bgra(3) && te.export_bgra(0) == td.export_bgra(0));
+        CHECK(te.export_bgra(0) != before_mask);
+        CHECK(te.export_bgra(1) == td.export_bgra(1) && te.export_bgra(4) == td.export_bgra(4));   // untouched pictures stay
+        std::printf("   tiles: %zu pictures in ALPHA0/50/51\n", te.count());
+        fs::remove_all(w);
+    }
     // WAV sounds: scan, header info, replace with .bak
     if (fs::is_directory(fs::path(argv[1]) / "SOUNDS")) {
         fs::path w = fs::temp_directory_path() / "eddi_bm98_wav";

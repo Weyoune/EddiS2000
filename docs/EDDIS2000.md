@@ -254,8 +254,8 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 - `GFX.BIN` ist 51 MB groß. Beim ersten Speichern entsteht eine Sicherungskopie `GFX.BIN.bak` (gleich groß), danach werden nur
   die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
   Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
-- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: Bilder in `GRAFIK\*.IMG`,
-  Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
+- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: einige `GRAFIK\*.IMG` (`STADION`, `SPKO0`, `HAND`, `KARTEN`, `ALPHA41`),
+  Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.
 - Die Seite „Namen“ und die Club-Filter der Spielerseite nennen die Liga; Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).

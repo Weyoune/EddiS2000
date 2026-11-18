@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // BMP: MANA.DAT and *.MAN against the real game folder (argument: folder with MANA.DAT and the .MAN saves).
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 
 #include "editor/bmp_docs.hpp"
 #include "editor/bmp_scene_doc.hpp"
+#include "editor/bmp_sound_doc.hpp"
 #include "formats/bmp_pic.hpp"
 #include "formats/bmp_tore.hpp"
 
@@ -117,6 +119,51 @@ int main(int argc, char** argv) {
             sd2.reset(0);
             CHECK(!sd2.changed(0));
         }
+    }
+    // sounds: DIGI.VOC slots and the CMF music
+    if (fs::exists(fs::path(argv[1]) / "SOUND" / "DIGI.VOC")) {
+        fs::create_directories(tmp / "SOUND");
+        for (const char* nm : {"DIGI.VOC", "BM2TITLE.CMF"})
+            if (fs::exists(fs::path(argv[1]) / "SOUND" / nm)) fs::copy_file(fs::path(argv[1]) / "SOUND" / nm, tmp / "SOUND" / nm);
+        eddi::BmpSoundDoc sn(tmp);
+        CHECK(sn.load() && sn.count() == 6 && !sn.dirty());
+        const int rates[5] = {10000, 10000, 10000, 20000, 20000};
+        const size_t counts[5] = {6985, 16047, 29041, 22298, 15780};
+        for (size_t i = 0; i < 5; ++i) CHECK(sn.rate(i) == rates[i] && sn.samples(i) == counts[i]);
+        std::vector<float> mono;
+        int wr = 0;
+        CHECK(eddi::read_wav_pcm(sn.voice_wav(1), mono, wr) && wr == 10000 && mono.size() == 16047);
+        // replace the goal sound by 0.5 s of a 440 Hz sine at 44.1 kHz, 16 bit stereo
+        em::Bytes wav = {'R', 'I', 'F', 'F'};
+        auto p32 = [&](size_t v) { for (int k = 0; k < 4; ++k) wav.push_back(uint8_t(v >> (8 * k))); };
+        auto p16 = [&](size_t v) { wav.push_back(uint8_t(v)); wav.push_back(uint8_t(v >> 8)); };
+        const size_t frames = 22050;
+        p32(36 + frames * 4);
+        wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+        p32(16); p16(1); p16(2); p32(44100); p32(44100 * 4); p16(4); p16(16);
+        wav.insert(wav.end(), {'d', 'a', 't', 'a'});
+        p32(frames * 4);
+        for (size_t k = 0; k < frames; ++k) {
+            const int16_t v = int16_t(20000 * std::sin(6.2831853 * 440.0 * double(k) / 44100.0));
+            p16(uint16_t(v));
+            p16(uint16_t(v));
+        }
+        CHECK(sn.replace_voice_from_wav(1, wav) && sn.changed(1) && !sn.changed(0) && sn.dirty());
+        CHECK(!sn.replace_voice_from_wav(1, em::Bytes{1, 2, 3}) && !sn.replace_music(em::Bytes(100, 0)));
+        CHECK(sn.save() && !sn.dirty() && fs::exists(tmp / "SOUND" / "DIGI.VOC.bak"));
+        auto before = em::read_file(tmp / "SOUND" / "DIGI.VOC.bak");
+        auto after = em::read_file(tmp / "SOUND" / "DIGI.VOC");
+        CHECK(after.size() == before.size());
+        size_t outside = 0, inside = 0;
+        for (size_t i = 0; i < before.size(); ++i)
+            if (before[i] != after[i]) (i >= 7018 + 30 && i < 7018 + 16080 ? inside : outside)++;
+        CHECK(inside > 1000 && outside == 0);  // only sample bytes of slot 1 changed
+        eddi::BmpSoundDoc sn2(tmp);
+        CHECK(sn2.load() && sn2.samples(1) == 16047 && sn2.changed(1) == false);
+        std::vector<float> m2;
+        CHECK(eddi::read_wav_pcm(sn2.voice_wav(1), m2, wr) && std::fabs(m2[10]) <= 1.f);
+        sn2.reset(1);
+        std::printf("   sounds: 5 voices + music, goal sound replaced in place (%zu sample bytes changed)\n", inside);
     }
     // saves
     size_t saves = 0;

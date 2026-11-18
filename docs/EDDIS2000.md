@@ -380,3 +380,15 @@ Seite „Torszenen“ des BMP-Fensters:
 - **Bild kopieren / löschen** (1 bis 127 Bilder; die Ton-Auslöser wandern mit), Kamera, Ton-Bilder und Autor pro Szene.
 - Das Spiel spiegelt Szenen beim Tor der zweiten Mannschaft selbst; der Editor zeigt und speichert die Datei, wie sie ist. Strg+S schreibt (beim ersten Mal `.bak`). Test: `bmp_tests` prüft Einlesen, Rückschreiben, Rendern, Bearbeiten und Speichern.
 - **Nicht geprüft:** dass das Spiel eine bearbeitete Szene abspielt. Das Zeichnen ist nach der Beschreibung im Port nachgebaut; ein Vergleich mit dem laufenden Spiel Bild für Bild wurde hier nicht gemacht.
+
+### Töne (BMP)
+
+Seite „Töne“: die fünf Töne von `SOUND\DIGI.VOC` (Pfiff bei Karten, Torjubel, Publikum als Schleife, Verletzung, Chance vergeben) und die FM-Titelmusik `SOUND\BM2TITLE.CMF`.
+Formate nach `docs/re/voc.md` und `cmf.md` des Ports bundesliga-manager-rs. `DIGI.VOC` besteht aus **fünf vollständigen Creative-Voice-Dateien hintereinander**; das Spiel liest sie mit festen Längen
+(7018, 16080, 29084, 22331 und 15813 Byte, eine Tabelle in der EXE). Darum bleibt die Dateigröße beim Ersetzen immer gleich.
+
+- **Abspielen** (Windows), **als WAV speichern** (8 Bit, Mono, mit der Abtastrate des Platzes: 10000 oder 20000 Hz).
+- **Durch WAV ersetzen**: PCM-WAV mit 8 oder 16 Bit, Mono oder Stereo, beliebige Rate; der Ton wird auf die Rate des Platzes umgerechnet (linear), auf die Länge gebracht (zu lang = abgeschnitten, zu kurz = Stille)
+  und in den Block des Platzes geschrieben. Alle anderen Bytes (Kopf, Wiederholungsblock des Publikums, Endekennzeichen) bleiben (im Test geprüft: es ändern sich nur Samplebytes des gewählten Platzes).
+- **Titelmusik**: als Datei speichern oder durch eine andere CMF-Datei ersetzen (Kennung „CTMF“ wird geprüft). Die Noten (MIDI-ähnliche Befehle für den FM-Chip) lassen sich hier nicht bearbeiten.
+- Strg+S schreibt; beim ersten Mal entsteht `.bak`. **Nicht geprüft:** dass das Spiel einen ersetzten Ton abspielt; die Wiedergabe der Titelmusik und der Töne im Spiel geschieht mit Sound-Blaster-Treiber (im DOSBox-Aufbau der Sammler-Box).

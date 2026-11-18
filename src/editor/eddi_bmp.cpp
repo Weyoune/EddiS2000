@@ -16,10 +16,12 @@
 #include "editor/bmp_docs.hpp"
 #include "editor/bmp_pic_doc.hpp"
 #include "editor/bmp_scene_doc.hpp"
+#include "editor/bmp_sound_doc.hpp"
 #include "editor/wic_util.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "comdlg32.lib")
 
@@ -36,6 +38,7 @@ enum {
     B_LIST = 5050, B_PAL, B_VIEW, B_EXPORT, B_IMPORT, B_RESET, B_INFO,
     W_LIST = 5060, W_CANVAS, W_SWATCH, W_IMPORT, W_RESET, W_INFO,
     S_LIST = 5070, S_TRACK, S_FRAMELBL, S_PLAY, S_COPY, S_DEL, S_CANVAS, S_SHEET, S_OBJS, S_X, S_Y, S_SPR, S_APPLYOBJ, S_CX, S_CY, S_SND0, S_SND1, S_SND2, S_SND3, S_AUTHOR, S_APPLYMISC,
+    T_LIST = 5300, T_PLAY, T_STOP, T_EXPORT, T_REPLACE, T_RESET, T_INFO,
     S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
     IDM_SAVE = 5100, IDM_EXIT,
 };
@@ -94,6 +97,11 @@ struct State {
     std::vector<uint8_t> b_bgra;
     int bw = 0, bh = 0;
     // crests (the 38 x 38 pictures of the German clubs)
+    // sounds
+    std::unique_ptr<BmpSoundDoc> sn;
+    HWND t_list{}, t_play{}, t_stop{}, t_export{}, t_replace{}, t_reset{}, t_info{};
+    long t_sel = -1;
+    em::Bytes t_playing;   // the WAV in memory while it plays (PlaySound needs it to stay alive)
     // goal scenes
     std::unique_ptr<BmpSceneDoc> sc;
     HWND s_list{}, s_track{}, s_framelbl{}, s_play{}, s_copy{}, s_del{}, s_canvas{}, s_sheet{}, s_objs{}, s_x{}, s_y{}, s_spr{}, s_applyobj{}, s_cx{}, s_cy{}, s_snd[4]{}, s_author{}, s_applymisc{}, s_l[10]{};
@@ -107,7 +115,7 @@ struct State {
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
-bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()); }
+bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()) || (S.sc && S.sc->dirty()) || (S.sn && S.sn->dirty()); }
 
 std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
     wchar_t file[MAX_PATH];
@@ -707,6 +715,66 @@ void scene_command(int id) {
     update_title();
 }
 
+// ---- sounds ---------------------------------------------------------------------------------------------------------
+
+bool sound_ok() { return S.sn && S.t_sel >= 0 && size_t(S.t_sel) < S.sn->count(); }
+
+void sound_update() {
+    const bool ok = sound_ok();
+    const bool music = ok && S.sn->is_music(size_t(S.t_sel));
+    EnableWindow(S.t_play, ok && !music);
+    for (HWND h : {S.t_export, S.t_replace, S.t_reset}) EnableWindow(h, ok);
+    std::wstring t;
+    if (ok) {
+        t = widen(S.sn->info(size_t(S.t_sel)));
+        if (!music) t += L". Im Spiel hat der Platz eine feste Länge und Abtastrate: ein neuer Ton wird darauf gebracht (zu lang = abgeschnitten, zu kurz = Stille).";
+        else t += L". Wird als ganze Datei ersetzt; die Musik selbst (MIDI-ähnliche Befehle für den FM-Chip) lässt sich hier nicht bearbeiten.";
+    }
+    SetWindowTextW(S.t_info, t.c_str());
+}
+
+void sound_command(int id) {
+    if (!S.sn) return;
+    if (id == T_STOP) {
+        PlaySoundW(nullptr, nullptr, 0);
+        return;
+    }
+    if (!sound_ok()) return;
+    const size_t i = size_t(S.t_sel);
+    if (id == T_PLAY) {
+        S.t_playing = S.sn->voice_wav(i);
+        if (!PlaySoundW(reinterpret_cast<LPCWSTR>(S.t_playing.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT)) set_status("Der Ton lässt sich nicht abspielen");
+    } else if (id == T_EXPORT) {
+        const bool music = S.sn->is_music(i);
+        std::wstring p = file_dialog(true, music ? L"CMF-Datei (*.cmf)\0*.cmf\0" : L"WAV-Datei (*.wav)\0*.wav\0", music ? L"cmf" : L"wav", widen(music ? "BM2TITLE" : "ton_" + std::to_string(i + 1)) + (music ? L".cmf" : L".wav"));
+        if (p.empty()) return;
+        const em::Bytes data = S.sn->file_bytes(i);
+        HANDLE f = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        const bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, data.data(), DWORD(data.size()), &wrote, nullptr) && wrote == data.size();
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        set_status(ok ? "Datei gespeichert" : "Die Datei konnte nicht geschrieben werden");
+    } else if (id == T_REPLACE) {
+        const bool music = S.sn->is_music(i);
+        std::wstring p = file_dialog(false, music ? L"CMF-Datei (*.cmf)\0*.cmf\0" : L"WAV-Datei (*.wav)\0*.wav\0", music ? L"cmf" : L"wav", L"");
+        if (p.empty()) return;
+        PlaySoundW(nullptr, nullptr, 0);
+        try {
+            const em::Bytes data = em::read_file(fs::path(p));
+            const bool ok = music ? S.sn->replace_music(data) : S.sn->replace_voice_from_wav(i, data);
+            set_status(ok ? S.sn->status() + " (noch nicht gespeichert)" : S.sn->status());
+        } catch (const std::exception& e) {
+            set_status(std::string("Die Datei konnte nicht gelesen werden: ") + e.what());
+        }
+    } else if (id == T_RESET) {
+        PlaySoundW(nullptr, nullptr, 0);
+        S.sn->reset(i);
+    }
+    sound_update();
+    ListView_RedrawItems(S.t_list, int(i), int(i));
+    update_title();
+}
+
 // ---- window ------------------------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -720,7 +788,9 @@ void show_page(int page) {
     vis({S.w_list, S.w_canvas, S.w_swatch, S.w_import, S.w_reset, S.w_info}, page == 4);
     vis({S.s_list, S.s_track, S.s_framelbl, S.s_play, S.s_copy, S.s_del, S.s_canvas, S.s_sheet, S.s_objs, S.s_x, S.s_y, S.s_spr, S.s_applyobj, S.s_cx, S.s_cy, S.s_snd[0], S.s_snd[1], S.s_snd[2],
          S.s_snd[3], S.s_author, S.s_applymisc, S.s_l[0], S.s_l[1], S.s_l[2], S.s_l[3], S.s_l[4], S.s_l[5], S.s_l[6], S.s_l[7], S.s_l[8], S.s_l[9]}, page == 5);
+    vis({S.t_list, S.t_play, S.t_stop, S.t_export, S.t_replace, S.t_reset, S.t_info}, page == 6);
     if (page != 5) scene_stop();
+    if (page != 6) PlaySoundW(nullptr, nullptr, 0);
 }
 
 void layout() {
@@ -761,6 +831,14 @@ void layout() {
         MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
         MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
         MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 6) {
+        MoveWindow(S.t_list, 4, top, W - 8, 200, TRUE);
+        MoveWindow(S.t_play, 4, top + 210, 110, 28, TRUE);
+        MoveWindow(S.t_stop, 120, top + 210, 90, 28, TRUE);
+        MoveWindow(S.t_export, 226, top + 210, 190, 28, TRUE);
+        MoveWindow(S.t_replace, 422, top + 210, 210, 28, TRUE);
+        MoveWindow(S.t_reset, 638, top + 210, 130, 28, TRUE);
+        MoveWindow(S.t_info, 4, top + 250, W - 8, 60, TRUE);
     } else if (page == 5) {
         const int x0 = 264;
         MoveWindow(S.s_list, 4, top, 250, ah, TRUE);
@@ -831,6 +909,10 @@ bool save_all() {
         ok = S.sc->save() && ok;
         msg += S.sc->status() + "  ";
     }
+    if (S.sn && S.sn->dirty()) {
+        ok = S.sn->save() && ok;
+        msg += S.sn->status() + "  ";
+    }
     set_status(msg.empty() ? "Nichts zu speichern" : msg);
     update_title();
     if (!ok) MessageBoxW(S.main, widen(msg).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
@@ -867,6 +949,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(S.w_swatch, nullptr, TRUE);
         } else if (id >= B_EXPORT && id <= B_RESET) bilder_command(id);
         else if (id == W_IMPORT || id == W_RESET) wappen_command(id);
+        else if (id >= T_PLAY && id <= T_RESET) sound_command(id);
         else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
         return 0;
     }
@@ -914,6 +997,17 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
                 } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
                     t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.t_list && S.sn && r < S.sn->count()) {
+                    wchar_t b[32];
+                    if (c == 0) t = widen(S.sn->name(r)) + (S.sn->changed(r) ? L" *" : L"");
+                    else if (c == 1) t = S.sn->is_music(r) ? L"FM-Musik" : std::to_wstring(S.sn->rate(r)) + L" Hz";
+                    else if (c == 2) {
+                        if (S.sn->is_music(r)) t = L"-";
+                        else {
+                            swprintf_s(b, L"%.2f s", S.sn->seconds(r));
+                            t = b;
+                        }
+                    } else t = std::to_wstring(S.sn->samples(r)) + (S.sn->is_music(r) ? L" Byte" : L" Werte");
                 } else if (nm->hwndFrom == S.s_list && S.sc && r < S.sc->count()) {
                     t = c == 0 ? widen(S.sc->name(r)) + (S.sc->changed(r) ? L" *" : L"") : widen(S.sc->description(r));
                 } else if (nm->hwndFrom == S.s_objs && scene_ok() && r < bmp::kObjects && size_t(S.s_frame) < scene_frames()) {
@@ -947,6 +1041,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.b_list) {
                     S.b_sel = lv->iItem;
                     bilder_preview();
+                } else if (nm->hwndFrom == S.t_list) {
+                    S.t_sel = lv->iItem;
+                    sound_update();
                 } else if (nm->hwndFrom == S.s_list) {
                     scene_select(lv->iItem);
                 } else if (nm->hwndFrom == S.s_objs) {
@@ -1034,7 +1131,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1099,6 +1196,17 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
     S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
     ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
+    // sounds
+    S.sn = std::make_unique<BmpSoundDoc>(folder);
+    S.sn->load();
+    S.t_list = make_list(T_LIST, {{L"Ton", 260}, {L"Abtastrate", 110}, {L"Dauer", 90}, {L"Größe", 130}});
+    S.t_play = make(L"BUTTON", L"Abspielen", BS_PUSHBUTTON | WS_TABSTOP, T_PLAY);
+    S.t_stop = make(L"BUTTON", L"Stopp", BS_PUSHBUTTON | WS_TABSTOP, T_STOP);
+    S.t_export = make(L"BUTTON", L"Als Datei speichern…", BS_PUSHBUTTON | WS_TABSTOP, T_EXPORT);
+    S.t_replace = make(L"BUTTON", L"Durch Datei ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, T_REPLACE);
+    S.t_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, T_RESET);
+    S.t_info = make(L"STATIC", L"", SS_LEFT, T_INFO);
+    ListView_SetItemCountEx(S.t_list, int(S.sn->count()), 0);
     // goal scenes
     S.sc = std::make_unique<BmpSceneDoc>(folder);
     S.sc->load();
@@ -1140,6 +1248,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     if (S.pic->count()) select_row(S.b_list, 0);
     if (S.mana_ok) select_row(S.w_list, 0);
     if (S.sc->count()) select_row(S.s_list, 0);
+    if (S.sn->count()) select_row(S.t_list, 0);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (TranslateAcceleratorW(S.main, accel, &msg)) continue;

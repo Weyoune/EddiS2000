@@ -242,6 +242,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 | Bilder | `GRAFIK\GFX.BIN` | 969 Bilder (die Tabelle hat Platz für 4000), jedes `Breite x Höhe x 2` Bytes RGB565 ohne Palette und ohne Packen; Zeichnen mit freier Farbwahl (Stift, Füllen, Pipette), PNG speichern und ersetzen |
 | Spielstand | `SAVE\SPIELn\game.97` | Spielstand V2.80 öffnen (Dialog, Startordner `SAVE`): Kasse, Kreditlimit, Tageszähler, Namen; siehe unten |
 | Töne | `SOUNDS\`, `KOMMENT\`, `CDSOUND\` | Die WAV-Dateien des Spiels (einfache RIFF/WAVE-Dateien): Liste mit Format und Dauer, Abspielen, als WAV speichern, durch eine andere PCM-WAV ersetzen. Die Sicherung `<Name>.wav.bak` entsteht beim ersten Ersetzen; es wird sofort geschrieben, nicht erst mit Strg+S |
+| Manager-Fotos | `MANAGER\M01.PCX` … | Die 13 Porträts (104 x 112, 256 Farben, ZSoft-PCX): Anzeige 3-fach, als PNG speichern, aus PNG ersetzen (auf Größe und Palette der Datei gebracht, nächste Palettenfarbe), „Auf Original“. Strg+S schreibt, `.bak` je Datei beim ersten Mal; alle 13 Originale werden byte-identisch wieder kodiert |
 
 - Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
   hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht

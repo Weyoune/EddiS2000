@@ -37,6 +37,23 @@ Vor dem ersten Überschreiben legt jede Datei eine `.bak` neben sich (eine vorha
 - **Beim Speichern** warnt der Editor vor doppelten Spielernamen in der Datenbank (das Original hat
   teils selbst doppelte).
 
+
+### Ligen und Football Limited (FLTD)
+
+- Die Vereinsliste hat oben einen **Liga-Filter** (wie die Gruppen im EM-Editor): alle Vereine, je eine Liga oder „Ohne Liga“ (Pokal,
+  Nationalmannschaften ...), dazu eine Spalte „Liga“. Die 138 Ligavereine stehen in der Datenbank hintereinander; Ligen sind
+  zusammenhängende Bereiche: BMH/BM97/BM98 1. Bundesliga, 2. Bundesliga, Regionalliga A, Regionalliga B, Oberliga (je 18) und vier
+  Auslandsligen (je 12). Dasselbe Filter gibt es bei BM97/98 auf der Seite „Namen“ (Vereine); dort wurde die Aufteilung nur aus
+  dem BMH-Aufbau übernommen, an den Daten nicht gesondert geprüft. In einem laufenden Spiel werden die Vereine einer Liga
+  gemischt, aber nicht über Ligagrenzen hinweg.
+- **Football Limited (FLTD.EXE, englisch)**: ein Ordner mit `FLTD.EXE` und `M3E.MAN` wird als BMH-Variante erkannt (die
+  Unterordner `EM`, `BMH`, `FTL`, `FLTD` werden mitgesucht). `M3E.MAN` und `TEXTE.BLK` haben dasselbe Format wie `M3D.MAN` und `TEXTD.BLK`.
+  Ligen: 20 20 20 20 10 und vier internationale mit je 12. Geprüft wurde das Laden von Datenbank (419 Vereine, 2574 Spieler) und
+  Texten (1382). **Ohne Savegame-Seiten** (Savegame, Tabelle, Rohdaten): der Blockaufbau des englischen Spielstands (V2.20) ist
+  nicht bekannt. Die Vorschau des Schreibtischs braucht `BMH.exe` und fehlt deshalb; die Hilfetexte zu den Texten gelten für
+  die deutschen Nummern. Bilder, Palette, Töne, Schriften, Wappen und Schreibtisch nutzen dieselben Dateien wie BMH, wurden aber
+  an FLTD nicht einzeln getestet. Test: `fltd_tests <Ordner>` (`-DFLTD_DATA=<Ordner>`).
+
 ## Aufbau
 
 - `src/core`: Spielerkennung (`game_module`), sicheres Schreiben (`safe_write`).

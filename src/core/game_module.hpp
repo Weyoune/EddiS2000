@@ -29,6 +29,7 @@ struct GameInfo {
     std::string name;                 // German display name
     std::filesystem::path folder;     // folder that holds the game's data
     std::vector<PageInfo> pages;      // pages for this game, in tab order
+    bool english = false;             // English Football Limited (FLTD.EXE): BMH engine with M3E.MAN and TEXTE.BLK, league sizes 20 20 20 20 10
 };
 
 // Looks at `folder` (not recursive) and returns what it contains. `id == None` if unknown.
@@ -39,6 +40,6 @@ GameInfo detect_game(const std::filesystem::path& folder);
 GameInfo find_game(const std::filesystem::path& folder);
 
 // Pages per game (kept apart so the tests and the front end agree).
-std::vector<PageInfo> pages_for(GameId id);
+std::vector<PageInfo> pages_for(GameId id, bool english = false);
 
 } // namespace eddi

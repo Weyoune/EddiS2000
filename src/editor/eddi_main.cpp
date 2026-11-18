@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/game_module.hpp"
+#include "core/leagues.hpp"
 #include "editor/bmh_db_doc.hpp"
 #include "editor/bmh_save_doc.hpp"
 #include "editor/eddi_assets.hpp"
@@ -48,7 +49,7 @@ namespace {
 enum {
     IDC_TAB = 100, IDC_STATUS, IDC_CLUBS, IDC_APPLY_CLUB, IDC_C_NAME, IDC_C_KIT, IDC_C_SS, IDC_C_SL,
     IDC_SG_OPEN, IDC_SG_MGR, IDC_SG_MNAME, IDC_SG_BAL, IDC_SG_APPLY,
-    IDC_N_SRC, IDC_N_KIND, IDC_N_LIST, IDC_N_NAME, IDC_N_APPLY,
+    IDC_N_SRC, IDC_N_KIND, IDC_N_LIST, IDC_N_NAME, IDC_N_APPLY, IDC_C_LEAGUE,
     IDM_SAVE = 200, IDM_REVERT, IDM_EXIT, IDM_OPENSAVE,
     // Player pages: id = kPlayerBase + page * 32 + control
     kPlayerBase = 1000,
@@ -109,7 +110,8 @@ struct App {
     std::unique_ptr<BmhDbDoc> db;
     std::unique_ptr<BmhSaveDoc> save;
     // Vereine page
-    HWND clubs{}, c_name{}, c_kit{}, c_ss{}, c_sl{}, c_apply{};
+    HWND clubs{}, c_name{}, c_kit{}, c_ss{}, c_sl{}, c_apply{}, c_league{};
+    std::vector<size_t> club_rows;  // clubs shown in the list (league filter): row -> club id
     std::vector<HWND> c_labels;
     int sel_club = -1;
     bool filling_club = false;
@@ -180,6 +182,23 @@ HWND make_list(int id, std::initializer_list<std::pair<const wchar_t*, int>> col
 }
 
 // ---- Vereine page -------------------------------------------------------------------------------
+void fill_club_edit();
+// Which clubs the list shows: all, one league, or the clubs outside league play.
+void rebuild_clubs() {
+    const size_t total = g->db->club_count();
+    const LRESULT sel = SendMessageW(g->c_league, CB_GETCURSEL, 0, 0);
+    const size_t nl = eddi::leagues(g->game.english).size();
+    g->club_rows.clear();
+    for (size_t c = 0; c < total; ++c) {
+        const int l = eddi::league_of(c, g->game.english);
+        if (sel <= 0 || (sel <= LRESULT(nl) && l == int(sel) - 1) || (sel == LRESULT(nl) + 1 && l < 0)) g->club_rows.push_back(c);
+    }
+    g->sel_club = -1;
+    ListView_SetItemCountEx(g->clubs, int(g->club_rows.size()), 0);
+    InvalidateRect(g->clubs, nullptr, TRUE);
+    fill_club_edit();
+}
+
 void fill_club_edit() {
     g->filling_club = true;
     bool ok = g->sel_club >= 0;
@@ -202,7 +221,8 @@ void apply_club() {
     size_t i = size_t(g->sel_club);
     bool ok = g->db->set_club(i, narrow(get_text(g->c_name)), get_int(g->c_kit), get_int(g->c_ss), std::max(1, get_int(g->c_sl, 1)));
     set_status(ok ? "Verein übernommen" : g->db->status());
-    ListView_RedrawItems(g->clubs, int(i), int(i));
+    for (size_t r = 0; r < g->club_rows.size(); ++r)
+        if (g->club_rows[r] == i) ListView_RedrawItems(g->clubs, int(r), int(r));
     update_title();
 }
 
@@ -443,7 +463,7 @@ const std::string& page_id(int page) { return g->game.pages.at(size_t(page)).id;
 
 void show_page_controls(int page) {
     const std::string& id = page_id(page);
-    show({g->clubs, g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}, id == "clubs");
+    show({g->clubs, g->c_league, g->c_name, g->c_kit, g->c_ss, g->c_sl, g->c_apply}, id == "clubs");
     show(g->c_labels, id == "clubs");
     for (int i = 0; i < 2; ++i) {
         PlayerPage& p = g->pp[i];
@@ -476,7 +496,8 @@ void layout() {
     if (pid_ == "clubs") {
         int editH = 215, listH = std::max(100, H - sh - top - editH - 8), y = top + listH + 8;
         ui::crest_layout(0, 470, y);
-        MoveWindow(g->clubs, 4, top, W - 8, listH, TRUE);
+        MoveWindow(g->c_league, 4, top, 260, 300, TRUE);
+        MoveWindow(g->clubs, 4, top + 28, W - 8, listH - 28, TRUE);
         auto put = [&](size_t li, HWND ctl, int x, int yy, int lw, int cw) {
             MoveWindow(g->c_labels[li], x, yy + 3, lw, 18, TRUE);
             MoveWindow(ctl, x + lw, yy, cw, 22, TRUE);
@@ -552,7 +573,12 @@ void create_controls() {
     g->status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, g->main, HMENU(INT_PTR(IDC_STATUS)), g->inst, nullptr);
 
     // Vereine
-    g->clubs = make_list(IDC_CLUBS, {{L"Nr", 50}, {L"Verein", 280}, {L"Kurzname", 120}, {L"Trikot", 60}, {L"Spieler", 60}});
+    g->clubs = make_list(IDC_CLUBS, {{L"Nr", 50}, {L"Verein", 280}, {L"Kurzname", 120}, {L"Trikot", 60}, {L"Spieler", 60}, {L"Liga", 140}});
+    g->c_league = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IDC_C_LEAGUE);
+    SendMessageW(g->c_league, CB_ADDSTRING, 0, LPARAM(L"Alle Vereine"));
+    for (const auto& lg : eddi::leagues(g->game.english)) SendMessageW(g->c_league, CB_ADDSTRING, 0, LPARAM(widen(lg.name + " (" + std::to_string(lg.count) + ")").c_str()));
+    SendMessageW(g->c_league, CB_ADDSTRING, 0, LPARAM(L"Ohne Liga (Pokal, Nationalmannschaften ...)"));
+    SendMessageW(g->c_league, CB_SETCURSEL, 0, 0);
     g->c_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_C_NAME);
     g->c_kit = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_KIT);
     g->c_ss = make(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, IDC_C_SS);
@@ -614,21 +640,22 @@ void create_controls() {
     g->n_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, IDC_N_APPLY);
     label(g->n_labels, L"Name");
     fill_filter(g->pp[0]);
-    ListView_SetItemCountEx(g->clubs, int(g->db->club_count()), 0);
-    fill_club_edit();
+    rebuild_clubs();
     reload_save_ui();
     fill_player_edit(g->pp[0]);
 }
 
 std::wstring dispinfo_text(HWND from, int row, int col) {
     if (from == g->clubs) {
-        size_t i = size_t(row);
+        if (size_t(row) >= g->club_rows.size()) return L"";
+        size_t i = g->club_rows[size_t(row)];
         switch (col) {
         case 0: return std::to_wstring(i);
         case 1: return widen(g->db->club_name(i));
         case 2: return widen(g->db->club_short_name(i));
         case 3: return std::to_wstring(g->db->club_kit(i));
         case 4: return i < g->db->database().counts.league_teams ? std::to_wstring(g->db->players_of(int(i)).size()) : L"";
+        case 5: return widen(eddi::league_name_of(i, g->game.english));
         }
         return L"";
     }
@@ -699,9 +726,8 @@ bool confirm_discard() {
 void revert_all() {
     if (any_dirty() && MessageBoxW(g->main, L"Änderungen verwerfen?", L"EddiS2000", MB_YESNO) != IDYES) return;
     g->db->revert();
-    ListView_SetItemCountEx(g->clubs, int(g->db->club_count()), 0);
+    rebuild_clubs();
     rebuild_players(g->pp[0]);
-    fill_club_edit();
     if (g->save) g->save->revert();
     reload_save_ui();
     ui::assets_revert();
@@ -732,6 +758,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == IDC_APPLY_CLUB) apply_club();
         else if (id == IDC_SG_APPLY) apply_manager();
         else if (id == IDC_N_APPLY) apply_name();
+        else if (id == IDC_C_LEAGUE && code == CBN_SELCHANGE) rebuild_clubs();
         else if ((id == IDC_N_SRC || id == IDC_N_KIND) && code == CBN_SELCHANGE) rebuild_names();
         else if (id == IDC_SG_MGR && code == CBN_SELCHANGE) fill_manager_edit();
         else if (id >= kPlayerBase && id < kPlayerBase + 64) {
@@ -770,7 +797,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
             if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
-                if (nm->hwndFrom == g->clubs) { g->sel_club = lv->iItem; fill_club_edit(); ui::crest_select(0, g->sel_club); }
+                if (nm->hwndFrom == g->clubs && size_t(lv->iItem) < g->club_rows.size()) { g->sel_club = int(g->club_rows[size_t(lv->iItem)]); fill_club_edit(); ui::crest_select(0, g->sel_club); }
                 if (nm->hwndFrom == g->n_list) { g->sel_name = lv->iItem; fill_names_edit(); }
                 for (PlayerPage& p : g->pp)
                     if (nm->hwndFrom == p.ctl[P_LIST]) { p.sel = lv->iItem; fill_player_edit(p); }

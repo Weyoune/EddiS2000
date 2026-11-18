@@ -36,7 +36,7 @@ add_library(em_editor_lib STATIC
 target_link_libraries(em_editor_lib PUBLIC em_formats)
 
 # EddiS2000 core: game detection and safe writing, shared by all game modules
-add_library(eddi_core STATIC src/core/game_module.cpp src/core/safe_write.cpp)
+add_library(eddi_core STATIC src/core/leagues.cpp src/core/game_module.cpp src/core/safe_write.cpp)
 target_include_directories(eddi_core PUBLIC src)
 add_executable(eddi_core_tests tests/core_tests.cpp)
 target_link_libraries(eddi_core_tests PRIVATE eddi_core)
@@ -59,6 +59,9 @@ add_executable(font_tests tests/font_tests.cpp)
 target_link_libraries(font_tests PRIVATE eddi_bmh)
 add_executable(bmh_text_tests tests/bmh_text_tests.cpp)
 target_link_libraries(bmh_text_tests PRIVATE eddi_bmh)
+add_executable(fltd_tests tests/fltd_tests.cpp)
+target_link_libraries(fltd_tests PRIVATE eddi_bmh eddi_core)
+add_test(NAME leagues COMMAND fltd_tests)
 add_executable(bm98_save_tests tests/bm98_save_tests.cpp)
 target_link_libraries(bm98_save_tests PRIVATE eddi_bmh)
 add_executable(bm98_tests tests/bm98_tests.cpp)
@@ -84,6 +87,9 @@ target_compile_definitions(em_editor_tests PRIVATE EM_TEST_DATA="${CMAKE_SOURCE_
 add_executable(em_format_tests tests/format_tests.cpp)
 target_link_libraries(em_format_tests PRIVATE em_formats)
 # Pass the folder of the original game: cmake -S . -B build -DEM_DATA="<folder with EM.EXE>"
+if(IS_DIRECTORY "${FLTD_DATA}")
+    add_test(NAME fltd_original COMMAND fltd_tests "${FLTD_DATA}")
+endif()
 if(EXISTS "${BM98_SAVE}")
     add_test(NAME bm98_save_original COMMAND bm98_save_tests "${BM98_SAVE}")
 endif()

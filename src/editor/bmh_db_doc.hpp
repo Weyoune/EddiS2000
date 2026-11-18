@@ -17,7 +17,12 @@ namespace eddi {
 class BmhDbDoc {
 public:
     static constexpr int kNoClub = -1;
-    explicit BmhDbDoc(const std::filesystem::path& game_folder) : file_(game_folder / "M3D.MAN") {}
+    explicit BmhDbDoc(const std::filesystem::path& game_folder) : file_(find_file(game_folder)) {}
+    // M3D.MAN (German) or M3E.MAN (English Football Limited, same format)
+    static std::filesystem::path find_file(const std::filesystem::path& folder) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(folder / "M3D.MAN", ec) ? folder / "M3D.MAN" : (std::filesystem::is_regular_file(folder / "M3E.MAN", ec) ? folder / "M3E.MAN" : folder / "M3D.MAN");
+    }
 
     bool load();    // false and status() set on failure
     bool save();    // M3D.MAN via safe_write (first time with .bak); verifies by decoding

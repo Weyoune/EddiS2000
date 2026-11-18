@@ -41,13 +41,13 @@ bool BmhDbDoc::load() {
         original_ = em::read_file(file_);
         db_ = bmh::decode_database(original_);
     } catch (const std::exception& e) {
-        status_ = std::string("M3D.MAN kann nicht gelesen werden: ") + e.what();
+        status_ = file_.filename().string() + " kann nicht gelesen werden: " + e.what();
         return false;
     }
     refresh_owners();
     dirty_ = false;
     revision_++;
-    status_ = "M3D.MAN geladen: " + std::to_string(db_.club_names.size()) + " Vereine, " + std::to_string(db_.players.size()) + " Spieler";
+    status_ = file_.filename().string() + " geladen: " + std::to_string(db_.club_names.size()) + " Vereine, " + std::to_string(db_.players.size()) + " Spieler";
     return true;
 }
 
@@ -63,7 +63,7 @@ bool BmhDbDoc::save() {
     }
     dirty_ = false;
     revision_++;
-    status_ = "M3D.MAN gespeichert";
+    status_ = file_.filename().string() + " gespeichert";
     return true;
 }
 

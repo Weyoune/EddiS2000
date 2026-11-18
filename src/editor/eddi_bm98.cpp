@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "core/leagues.hpp"
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_save_doc.hpp"
@@ -30,7 +31,7 @@ namespace {
 
 enum {
     IDC_TAB = 4000, IDC_STATUS,
-    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL,
+    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE,
     P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
@@ -72,7 +73,9 @@ struct State {
     bool db_ok = false, gfx_ok = false;
     // names page
     HWND n_table{}, n_list{}, n_edit{}, n_apply{}, n_label{};
-    long n_sel = -1;
+    long n_sel = -1;      // selected row of the names list (row -> id through n_rows)
+    HWND n_league{};
+    std::vector<size_t> n_rows;
     // players page
     HWND p_filter{}, p_list{}, p_name{}, p_pos{}, p_apply{}, p_labels[2]{};
     std::vector<size_t> p_shown;
@@ -236,7 +239,18 @@ size_t names_pool() {
 
 void rebuild_names() {
     S.n_sel = -1;
-    ListView_SetItemCountEx(S.n_list, S.db_ok ? int(Bm98DbDoc::name_count(names_pool())) : 0, 0);
+    // the club pool can be limited to one league (the 138 league clubs are contiguous, like in BMH)
+    S.n_rows.clear();
+    const bool clubs = names_pool() == 0;
+    EnableWindow(S.n_league, clubs);
+    const LRESULT lsel = clubs ? SendMessageW(S.n_league, CB_GETCURSEL, 0, 0) : 0;
+    const size_t nl = leagues(false).size();
+    if (S.db_ok)
+        for (size_t i = 0; i < Bm98DbDoc::name_count(names_pool()); ++i) {
+            const int l = clubs ? league_of(i, false) : -1;
+            if (lsel <= 0 || (lsel <= LRESULT(nl) && l == int(lsel) - 1) || (lsel == LRESULT(nl) + 1 && l < 0)) S.n_rows.push_back(i);
+        }
+    ListView_SetItemCountEx(S.n_list, int(S.n_rows.size()), 0);
     InvalidateRect(S.n_list, nullptr, TRUE);
     SetWindowTextW(S.n_edit, L"");
     EnableWindow(S.n_edit, false);
@@ -244,8 +258,8 @@ void rebuild_names() {
 }
 
 void apply_name() {
-    if (S.n_sel < 0 || !S.db_ok) return;
-    bool ok = S.db->set_name(names_pool(), size_t(S.n_sel), narrow(get_text(S.n_edit)));
+    if (S.n_sel < 0 || !S.db_ok || size_t(S.n_sel) >= S.n_rows.size()) return;
+    bool ok = S.db->set_name(names_pool(), S.n_rows.at(size_t(S.n_sel)), narrow(get_text(S.n_edit)));
     set_status(ok ? "Name übernommen" : S.db->status());
     ListView_RedrawItems(S.n_list, int(S.n_sel), int(S.n_sel));
     update_title();
@@ -471,7 +485,7 @@ void show_page(int page) {
     auto vis = [](std::initializer_list<HWND> v, bool on) {
         for (HWND h : v) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
     };
-    vis({S.n_table, S.n_list, S.n_edit, S.n_apply, S.n_label}, page == 0);
+    vis({S.n_table, S.n_league, S.n_list, S.n_edit, S.n_apply, S.n_label}, page == 0);
     vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
@@ -488,7 +502,8 @@ void layout() {
     show_page(page);
     int ah = H - sh - top - 4;
     if (page == 0) {
-        MoveWindow(S.n_table, 4, top, 260, 200, TRUE);
+        MoveWindow(S.n_table, 4, top, 200, 200, TRUE);
+        MoveWindow(S.n_league, 212, top, 260, 300, TRUE);
         MoveWindow(S.n_list, 4, top + 30, W - 8, std::max(100, ah - 30 - 40), TRUE);
         int y = top + ah - 34;
         MoveWindow(S.n_label, 8, y + 3, 50, 18, TRUE);
@@ -585,7 +600,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (texts_command(id, code)) return 0;
         if (id == IDM_SAVE) save_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
-        else if (id == N_TABLE && code == CBN_SELCHANGE) rebuild_names();
+        else if ((id == N_TABLE || id == N_LEAGUE) && code == CBN_SELCHANGE) rebuild_names();
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
@@ -654,9 +669,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 size_t r = size_t(di->item.iItem);
                 int c = di->item.iSubItem;
                 std::wstring t;
-                if (nm->hwndFrom == S.n_list && S.db_ok) {
-                    if (c == 0) t = std::to_wstring(r);
-                    else t = widen(S.db->name(names_pool(), r));
+                if (nm->hwndFrom == S.n_list && S.db_ok && r < S.n_rows.size()) {
+                    if (c == 0) t = std::to_wstring(S.n_rows[r]);
+                    else t = widen(S.db->name(names_pool(), S.n_rows[r]));
                 } else if (nm->hwndFrom == S.p_list && S.db_ok && r < S.p_shown.size()) {
                     size_t id = S.p_shown[r];
                     if (c == 0) t = std::to_wstring(id);
@@ -681,9 +696,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->code == LVN_ITEMCHANGED) {
             auto* lv = reinterpret_cast<NMLISTVIEW*>(l);
             if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED)) {
-                if (nm->hwndFrom == S.n_list && S.db_ok) {
+                if (nm->hwndFrom == S.n_list && S.db_ok && size_t(lv->iItem) < S.n_rows.size()) {
                     S.n_sel = lv->iItem;
-                    SetWindowTextW(S.n_edit, widen(S.db->name(names_pool(), size_t(S.n_sel))).c_str());
+                    SetWindowTextW(S.n_edit, widen(S.db->name(names_pool(), S.n_rows[size_t(S.n_sel)])).c_str());
                     EnableWindow(S.n_edit, true);
                     EnableWindow(S.n_apply, true);
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
@@ -778,6 +793,11 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.n_table = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, N_TABLE);
     for (const wchar_t* t : {L"Vereine", L"Schiedsrichter", L"Stadien", L"Städte (Zusatznamen)"}) SendMessageW(S.n_table, CB_ADDSTRING, 0, LPARAM(t));
     SendMessageW(S.n_table, CB_SETCURSEL, 0, 0);
+    S.n_league = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, N_LEAGUE);
+    SendMessageW(S.n_league, CB_ADDSTRING, 0, LPARAM(L"Alle Vereine"));
+    for (const auto& lg : leagues(false)) SendMessageW(S.n_league, CB_ADDSTRING, 0, LPARAM(widen(lg.name + " (" + std::to_string(lg.count) + ")").c_str()));
+    SendMessageW(S.n_league, CB_ADDSTRING, 0, LPARAM(L"Ohne Liga"));
+    SendMessageW(S.n_league, CB_SETCURSEL, 0, 0);
     S.n_list = make_list(N_LIST, {{L"Nr", 60}, {L"Name", 500}});
     S.n_label = make(L"STATIC", L"Name", SS_LEFT, N_LABEL);
     S.n_edit = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, N_EDIT);

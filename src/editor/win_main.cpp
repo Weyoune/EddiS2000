@@ -66,7 +66,7 @@ enum Cmd : UINT {
     ID_EDIT_UNDO = 110, ID_EDIT_REDO,
     ID_TOOL_PENCIL = 120, ID_TOOL_LINE, ID_TOOL_RECT, ID_TOOL_FILLRECT, ID_TOOL_FILL, ID_TOOL_PICKER, ID_TOOL_SELECT,
     ID_VIEW_GRID = 130, ID_VIEW_FIT, ID_VIEW_ZOOMIN, ID_VIEW_ZOOMOUT,
-    ID_HELP_ABOUT = 140, ID_TOOL_FONTS = 141,
+    ID_HELP_ABOUT = 140, ID_TOOL_FONTS = 141, ID_HELP_DOCS = 142, ID_VIEW_NEXTTAB = 143, ID_VIEW_PREVTAB = 144,
     ID_EDIT_COPY = 150, ID_EDIT_CUT, ID_EDIT_PASTE, ID_EDIT_DELETE, ID_EDIT_SELECTALL, ID_EDIT_FLIPH, ID_EDIT_FLIPV, ID_EDIT_ROTATE,
     ID_FILE_EXPORTALL = 160, ID_FILE_IMPORTDIR, ID_FILE_MODPACK, ID_FILE_MODAPPLY, ID_FILE_RESTORE, ID_FILE_NEWSCENE,
     ID_VIEW_DEVIATION = 170, ID_VIEW_CHANGES,
@@ -369,7 +369,7 @@ void refresh(App& a) {
     const bool tt = team_tab(a), mt = map_tab(a), sc = scene_tab(a), sn = sound_tab(a), pt = pal_tab(a) || tt || mt || sc || sn;  // pt: a page without the pixel tools
     const int cur = sn ? a.sound->current() : sc ? (a.scene->loaded() ? 1 : -1) : mt ? a.map->current() : tt ? 23 : pt ? a.pal->current() : e.current();
     const bool dirty = sn ? a.sound->dirty() : sc ? a.scene->dirty() : mt ? a.map->dirty() : tt ? a.team->dirty() || a.crest_ed->dirty() : pt ? a.pal->dirty() : e.dirty();
-    std::wstring title = cur < 0 ? L"OpenEM Editor" : sc ? L"TORE\\" + widen(a.scene->name()) + (dirty ? L" *" : L"") + L" – OpenEM Editor" : L"KB" + std::to_wstring(cur) + (dirty ? L" *" : L"") + L" – OpenEM Editor";
+    std::wstring title = cur < 0 ? L"EddiS2000 - Eishockey Manager" : sc ? L"TORE\\" + widen(a.scene->name()) + (dirty ? L" *" : L"") + L" – EddiS2000 (Eishockey Manager)" : L"KB" + std::to_wstring(cur) + (dirty ? L" *" : L"") + L" – EddiS2000 (Eishockey Manager)";
     SetWindowTextW(a.main, title.c_str());
     // toolbar
     SendMessage(a.toolbar, TB_CHECKBUTTON, ID_TOOL_PENCIL + int(e.tool()), TRUE);
@@ -3404,9 +3404,12 @@ void build_menu(HWND hwnd) {
     AppendMenuW(view, MF_STRING, ID_VIEW_FIT, L"Größe &anpassen");
     AppendMenuW(view, MF_STRING, ID_VIEW_ZOOMIN, L"&Vergrößern\t+");
     AppendMenuW(view, MF_STRING, ID_VIEW_ZOOMOUT, L"&Verkleinern\t-");
+    AppendMenuW(view, MF_STRING, ID_VIEW_NEXTTAB, L"&Nächste Seite	Strg+Tab");
+    AppendMenuW(view, MF_STRING, ID_VIEW_PREVTAB, L"&Vorherige Seite	Strg+Umschalt+Tab");
     AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view, MF_STRING, ID_VIEW_DEVIATION, L"&Palettenabweichung des Imports zeigen");
     AppendMenuW(view, MF_STRING, ID_VIEW_CHANGES, L"Änderungen gegenüber dem &Original zeigen");
+    AppendMenuW(help, MF_STRING, ID_HELP_DOCS, L"&Anleitung	F1");
     AppendMenuW(help, MF_STRING, ID_HELP_ABOUT, L"&Info");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)file, L"&Datei");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)edit, L"&Bearbeiten");
@@ -3549,6 +3552,23 @@ void command(App& a, UINT id) {
         case ID_FILE_NEWSCENE: new_scene(a); break;
         case ID_VIEW_DEVIATION: a.view_deviation = !a.view_deviation; InvalidateRect(a.canvas, nullptr, FALSE); break;
         case ID_VIEW_CHANGES: a.view_changes = !a.view_changes; a.changes_rev = ~0u; InvalidateRect(a.canvas, nullptr, FALSE); break;
+        case ID_HELP_DOCS: {
+            wchar_t exe[MAX_PATH];
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            const fs::path doc = fs::path(exe).parent_path() / L"EDDIS2000.md";
+            if (fs::exists(doc)) ShellExecuteW(a.main, L"open", doc.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            else MessageBoxW(a.main, L"Die Anleitung (EDDIS2000.md) liegt neben eddis2000.exe, wurde dort aber nicht gefunden.", L"EddiS2000", MB_OK | MB_ICONINFORMATION);
+            break;
+        }
+        case ID_VIEW_NEXTTAB: case ID_VIEW_PREVTAB: {
+            const int n = TabCtrl_GetItemCount(a.tab);
+            if (n > 0) {
+                const int next = (TabCtrl_GetCurSel(a.tab) + (id == ID_VIEW_NEXTTAB ? 1 : n - 1)) % n;
+                TabCtrl_SetCurSel(a.tab, next);
+                switch_tab(a, next);
+            }
+            break;
+        }
         case ID_HELP_ABOUT:
             MessageBoxW(a.main, L"OpenEM Editor 0.2.1\nBilder, Szenen, Töne und Mannschaften des Eishockey Managers (1993) bearbeiten.\n\nGPL-3.0, github.com/Weyoune/OpenEM_Editor", L"Info", MB_OK | MB_ICONINFORMATION);
             break;
@@ -3924,6 +3944,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         {FVIRTKEY, 'I', ID_TOOL_PICKER},            {FVIRTKEY, 'M', ID_TOOL_SELECT},            {FCONTROL | FVIRTKEY, 'C', ID_EDIT_COPY},   {FCONTROL | FVIRTKEY, 'X', ID_EDIT_CUT},
         {FCONTROL | FVIRTKEY, 'V', ID_EDIT_PASTE},  {FVIRTKEY, VK_DELETE, ID_EDIT_DELETE},     {FCONTROL | FVIRTKEY, 'A', ID_EDIT_SELECTALL},            {FVIRTKEY, 'G', ID_VIEW_GRID},              {FVIRTKEY, VK_ADD, ID_VIEW_ZOOMIN},
         {FVIRTKEY, VK_OEM_PLUS, ID_VIEW_ZOOMIN},    {FVIRTKEY, VK_SUBTRACT, ID_VIEW_ZOOMOUT},   {FVIRTKEY, VK_OEM_MINUS, ID_VIEW_ZOOMOUT},
+        {FVIRTKEY, VK_F1, ID_HELP_DOCS},            {FCONTROL | FVIRTKEY, VK_TAB, ID_VIEW_NEXTTAB}, {FCONTROL | FSHIFT | FVIRTKEY, VK_TAB, ID_VIEW_PREVTAB},
     };
     HACCEL accel = CreateAcceleratorTableW(keys, int(sizeof keys / sizeof keys[0]));
 

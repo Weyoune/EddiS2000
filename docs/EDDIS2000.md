@@ -72,6 +72,9 @@ Alle Fenster (BMH/FLTD, BM97/98, BMP) haben denselben Rahmen wie der Eishockey-M
 - **Beenden** fragt bei ungespeicherten Änderungen nach (Speichern / Verwerfen / Abbrechen).
 - Bildflächen sind wie im EM-Editor dunkelgrau hinterlegt.
 
+Das Eishockey-Manager-Fenster ist die Vorlage dieses Rahmens und hat dieselben Menüpunkte (Hilfe → Anleitung mit F1,
+Strg+Tab für die nächste Seite, Titel „EddiS2000 - Eishockey Manager“).
+
 Getestet nur per Screenshot und Unit-Tests, nicht im echten Spiel.
 ## Aufbau
 

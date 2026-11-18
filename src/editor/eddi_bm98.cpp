@@ -14,6 +14,7 @@
 
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
+#include "editor/bm98_save_doc.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/wic_util.hpp"
 
@@ -32,6 +33,7 @@ enum {
     N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL,
     P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
+    V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     IDM_SAVE = 4100, IDM_EXIT,
 };
 
@@ -83,12 +85,16 @@ struct State {
     bool drawing = false;
     int last_x = 0, last_y = 0;
     std::wstring buf;
+    // savegame page (game.97)
+    std::unique_ptr<Bm98SaveDoc> sv;
+    HWND v_open{}, v_path{}, v_info{}, v_mgr{}, v_cash{}, v_limit{}, v_day{}, v_apply{}, v_pool{}, v_list{}, v_name{}, v_nameapply{}, v_l[5]{};
+    long v_sel = -1;
 };
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
 
-bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || texts_dirty(); }
+bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || texts_dirty(); }
 
 void update_title() {
     std::wstring t = std::wstring(L"EddiS2000 - ") + (S.bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98");
@@ -115,6 +121,109 @@ HWND make_list(int id, std::initializer_list<std::pair<const wchar_t*, int>> col
         ListView_InsertColumn(lv, i++, &c);
     }
     return lv;
+}
+
+// ---- savegame page ---------------------------------------------------------------------------------------------
+
+bool sv_loaded() { return S.sv && S.sv->revision() > 0 && !S.sv->header_strings().empty(); }
+
+void sv_enable(bool on) {
+    for (HWND h : {S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list}) EnableWindow(h, on);
+    EnableWindow(S.v_name, on && S.v_sel >= 0);
+    EnableWindow(S.v_nameapply, on && S.v_sel >= 0);
+}
+
+void sv_fill_manager() {
+    if (!sv_loaded()) return;
+    size_t m = size_t(std::max<LRESULT>(0, SendMessageW(S.v_mgr, CB_GETCURSEL, 0, 0)));
+    SetWindowTextW(S.v_cash, std::to_wstring(S.sv->cash(m)).c_str());
+    SetWindowTextW(S.v_limit, std::to_wstring(S.sv->credit_limit(m)).c_str());
+    SetWindowTextW(S.v_day, std::to_wstring(S.sv->day_counter()).c_str());
+}
+
+void sv_refresh_info() {
+    if (!sv_loaded()) {
+        SetWindowTextW(S.v_info, L"Noch kein Spielstand geöffnet. \"Spielstand öffnen\" wählt eine Datei game.97 aus dem Ordner SAVE\\SPIELn.");
+        return;
+    }
+    std::string t;
+    for (const auto& h : S.sv->header_strings()) t += h + " | ";
+    t += "Datum im Spiel: " + S.sv->date_text() + "  |  menschliche Manager: " + std::to_string(S.sv->human_managers());
+    if (!S.sv->checksum_ok()) t += "  |  PRÜFSUMME STIMMT NICHT";
+    SetWindowTextW(S.v_info, widen(t).c_str());
+}
+
+void sv_rebuild_list() {
+    S.v_sel = -1;
+    size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
+    ListView_SetItemCountEx(S.v_list, sv_loaded() ? int(Bm98SaveDoc::name_count(pool)) : 0, 0);
+    InvalidateRect(S.v_list, nullptr, TRUE);
+    SetWindowTextW(S.v_name, L"");
+    sv_enable(sv_loaded());
+}
+
+void sv_open() {
+    std::wstring init = (S.folder / "SAVE").wstring();
+    wchar_t file[MAX_PATH] = L"game.97";
+    OPENFILENAMEW o{sizeof o};
+    o.hwndOwner = S.main;
+    o.lpstrFilter = L"BM97/98-Spielstand (game.97)\0*.97\0Alle Dateien\0*.*\0";
+    o.lpstrFile = file;
+    o.nMaxFile = MAX_PATH;
+    o.lpstrInitialDir = init.c_str();
+    o.Flags = OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
+    if (!GetOpenFileNameW(&o)) return;
+    if (S.sv && S.sv->dirty()) {
+        int r = MessageBoxW(S.main, L"Der geöffnete Spielstand hat ungespeicherte Änderungen. Verwerfen?", L"EddiS2000", MB_YESNO | MB_ICONQUESTION);
+        if (r != IDYES) return;
+    }
+    auto doc = std::make_unique<Bm98SaveDoc>(fs::path(file));
+    if (!doc->load()) {
+        set_status(doc->status());
+        MessageBoxW(S.main, widen(doc->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
+        return;
+    }
+    S.sv = std::move(doc);
+    SetWindowTextW(S.v_path, S.sv->file().wstring().c_str());
+    SendMessageW(S.v_mgr, CB_SETCURSEL, 0, 0);
+    sv_refresh_info();
+    sv_fill_manager();
+    sv_rebuild_list();
+    set_status(S.sv->status());
+    update_title();
+}
+
+bool sv_int(HWND e, long long lo, long long hi, long long& out) {
+    std::wstring s = get_text(e);
+    wchar_t* end = nullptr;
+    long long v = wcstoll(s.c_str(), &end, 10);
+    if (s.empty() || *end != 0 || v < lo || v > hi) return false;
+    out = v;
+    return true;
+}
+
+void sv_apply_values() {
+    if (!sv_loaded()) return;
+    size_t m = size_t(std::max<LRESULT>(0, SendMessageW(S.v_mgr, CB_GETCURSEL, 0, 0)));
+    long long cash = 0, limit = 0, day = 0;
+    if (!sv_int(S.v_cash, INT32_MIN, INT32_MAX, cash) || !sv_int(S.v_limit, INT32_MIN, INT32_MAX, limit) || !sv_int(S.v_day, 0, 20000, day)) {
+        set_status("Bitte ganze Zahlen eingeben (Kasse und Kreditlimit 32 Bit, Tageszähler 0 bis 20000)");
+        return;
+    }
+    bool ok = S.sv->set_cash(m, int32_t(cash)) && S.sv->set_credit_limit(m, int32_t(limit)) && S.sv->set_day_counter(uint32_t(day));
+    set_status(ok ? "Werte übernommen (noch nicht gespeichert)" : S.sv->status());
+    sv_refresh_info();
+    update_title();
+}
+
+void sv_apply_name() {
+    if (!sv_loaded() || S.v_sel < 0) return;
+    size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
+    bool ok = S.sv->set_name(pool, size_t(S.v_sel), narrow(get_text(S.v_name)));
+    set_status(ok ? "Name übernommen (noch nicht gespeichert)" : S.sv->status());
+    InvalidateRect(S.v_list, nullptr, FALSE);
+    sv_refresh_info();
+    update_title();
 }
 
 // ---- names page ----------------------------------------------------------------------------------------------
@@ -366,6 +475,7 @@ void show_page(int page) {
     vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
+    vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
 }
 
 void layout() {
@@ -395,6 +505,27 @@ void layout() {
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
+    } else if (page == 4) {
+        MoveWindow(S.v_open, 4, top, 170, 26, TRUE);
+        MoveWindow(S.v_path, 184, top + 4, W - 192, 20, TRUE);
+        MoveWindow(S.v_info, 4, top + 32, W - 8, 20, TRUE);
+        int y = top + 62;
+        MoveWindow(S.v_l[0], 8, y + 3, 60, 18, TRUE);
+        MoveWindow(S.v_mgr, 72, y, 150, 200, TRUE);
+        MoveWindow(S.v_l[1], 236, y + 3, 50, 18, TRUE);
+        MoveWindow(S.v_cash, 290, y, 120, 22, TRUE);
+        MoveWindow(S.v_l[2], 422, y + 3, 90, 18, TRUE);
+        MoveWindow(S.v_limit, 514, y, 110, 22, TRUE);
+        MoveWindow(S.v_l[3], 636, y + 3, 80, 18, TRUE);
+        MoveWindow(S.v_day, 720, y, 70, 22, TRUE);
+        MoveWindow(S.v_apply, 802, y - 2, 130, 26, TRUE);
+        y += 36;
+        MoveWindow(S.v_pool, 4, y, 260, 200, TRUE);
+        MoveWindow(S.v_list, 4, y + 30, W - 8, std::max(100, top + ah - (y + 30) - 40), TRUE);
+        int ey = top + ah - 34;
+        MoveWindow(S.v_l[4], 8, ey + 3, 50, 18, TRUE);
+        MoveWindow(S.v_name, 60, ey, 320, 22, TRUE);
+        MoveWindow(S.v_nameapply, 392, ey - 2, 110, 26, TRUE);
     } else {
         MoveWindow(S.g_list, 4, top, 210, ah, TRUE);
         int cx = 222, rw = W - cx - 4;
@@ -423,6 +554,10 @@ bool save_all() {
         msg += S.db->status() + "  ";
     }
     if (texts_dirty()) ok = texts_save(msg) && ok;
+    if (S.sv && S.sv->dirty()) {
+        ok = S.sv->save() && ok;
+        msg += S.sv->status() + "  ";
+    }
     if (S.gfx_ok && S.gfx->dirty()) {
         set_status("GFX.BIN wird gespeichert ...");
         ok = S.gfx->save() && ok;
@@ -454,6 +589,11 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id == V_OPEN) sv_open();
+        else if (id == V_APPLY) sv_apply_values();
+        else if (id == V_NAMEAPPLY) sv_apply_name();
+        else if (id == V_MGR && code == CBN_SELCHANGE) sv_fill_manager();
+        else if (id == V_POOL && code == CBN_SELCHANGE) sv_rebuild_list();
         else if (id == G_ZOOM && code == CBN_SELCHANGE) {
             S.zoom = int(SendMessageW(S.g_zoom, CB_GETCURSEL, 0, 0)) + 1;
             refresh_gfx();
@@ -526,6 +666,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                         int club = S.db->club_of(id);
                         t = club < 0 ? L"-" : widen(S.db->name(0, size_t(club)));
                     }
+                } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
+                    size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
+                    t = c == 0 ? std::to_wstring(r) : widen(S.sv->name(pool, r));
                 } else if (nm->hwndFrom == S.g_list && S.gfx_ok && r < S.gfx->count()) {
                     if (c == 0) t = std::to_wstring(r) + (S.gfx->changed(r) ? L" *" : L"");
                     else t = std::to_wstring(S.gfx->width(r)) + L" x " + std::to_wstring(S.gfx->height(r));
@@ -543,6 +686,11 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     SetWindowTextW(S.n_edit, widen(S.db->name(names_pool(), size_t(S.n_sel))).c_str());
                     EnableWindow(S.n_edit, true);
                     EnableWindow(S.n_apply, true);
+                } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
+                    S.v_sel = lv->iItem;
+                    size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
+                    SetWindowTextW(S.v_name, widen(S.sv->name(pool, size_t(S.v_sel))).c_str());
+                    sv_enable(true);
                 } else if (nm->hwndFrom == S.p_list) {
                     S.p_sel = lv->iItem;
                     fill_player_edit();
@@ -618,7 +766,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder"}) {
+    for (const wchar_t* t : {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -678,6 +826,31 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.g_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, G_IMPORT);
     S.g_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, G_RESET);
     S.g_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, G_INFO);
+    // savegame
+    S.v_open = make(L"BUTTON", L"Spielstand öffnen…", BS_PUSHBUTTON | WS_TABSTOP, V_OPEN);
+    S.v_path = make(L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS, V_PATH);
+    S.v_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, V_INFO);
+    S.v_l[0] = make(L"STATIC", L"Manager", SS_LEFT, V_L1);
+    S.v_mgr = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, V_MGR);
+    for (int i = 1; i <= 4; ++i) SendMessageW(S.v_mgr, CB_ADDSTRING, 0, LPARAM((L"Manager " + std::to_wstring(i)).c_str()));
+    SendMessageW(S.v_mgr, CB_ADDSTRING, 0, LPARAM(L"Hilfskontext"));
+    SendMessageW(S.v_mgr, CB_SETCURSEL, 0, 0);
+    S.v_l[1] = make(L"STATIC", L"Kasse", SS_LEFT, V_L2);
+    S.v_cash = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, V_CASH);
+    S.v_l[2] = make(L"STATIC", L"Kreditlimit", SS_LEFT, V_L3);
+    S.v_limit = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, V_LIMIT);
+    S.v_l[3] = make(L"STATIC", L"Tageszähler", SS_LEFT, V_L4);
+    S.v_day = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, V_DAY);
+    S.v_apply = make(L"BUTTON", L"Werte übernehmen", BS_PUSHBUTTON | WS_TABSTOP, V_APPLY);
+    S.v_pool = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, V_POOL);
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Schiedsrichter", L"Stadien"}) SendMessageW(S.v_pool, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.v_pool, CB_SETCURSEL, 0, 0);
+    S.v_list = make_list(V_LIST, {{L"Nr", 60}, {L"Name", 500}});
+    S.v_l[4] = make(L"STATIC", L"Name", SS_LEFT, V_L5);
+    S.v_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, V_NAME);
+    S.v_nameapply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, V_NAMEAPPLY);
+    sv_refresh_info();
+    sv_enable(false);
     if (S.gfx_ok) ListView_SetItemCountEx(S.g_list, int(S.gfx->count()), 0);
     refresh_gfx();
     rebuild_names();

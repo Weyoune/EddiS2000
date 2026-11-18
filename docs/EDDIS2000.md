@@ -223,6 +223,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 | Spieler | `DATEN\M3D.MAN` | Name und Position der 2574 Spieler, Verein (Kader nach dem BMH-Schema gelesen, in den Ligen 138 Vereine mit mindestens 11 Spielern) |
 | Texte | `TEXT\TEXTD.BLK` | wie bei BMH (7-Byte-Kopf, 1382 Texte), aber mit der Zeichentabelle von Windows/DOS (ä = 0x84, ö = 0x94, ü = 0x81, ß = 0xE1, Ä = 0x8E, Ö = 0x99, Ü = 0x9A); alle anderen Codes ab 127 stehen als `\xNN`. Es gibt noch keine Hilfe zu den Texten (die Nummern der Hilfe gelten für BMH) |
 | Bilder | `GRAFIK\GFX.BIN` | 969 Bilder (die Tabelle hat Platz für 4000), jedes `Breite x Höhe x 2` Bytes RGB565 ohne Palette und ohne Packen; Zeichnen mit freier Farbwahl (Stift, Füllen, Pipette), PNG speichern und ersetzen |
+| Spielstand | `SAVE\SPIELn\game.97` | Spielstand V2.80 öffnen (Dialog, Startordner `SAVE`): Kasse, Kreditlimit, Tageszähler, Namen; siehe unten |
 
 - Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
   hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht
@@ -233,8 +234,23 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
   die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
   Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
 - **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: Wappen (`WAPPEN\*.ALL`, gepackt), Bilder in `GRAFIK\*.IMG`,
-  Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielstände (`SAVE\SPIELn\game.97`, Version V2.80 mit einem anderen Zustandsaufbau
-  als BMH), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
+  Schriften (`FONT\*.FNT`, nicht die BMH-Form), Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.
 - Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).
+
+### Spielstand (game.97)
+
+- Das Format ist der Behälter des BMH-Savegames (`KRON_FBM`, rollender Schlüssel, Prüfsumme), aber mit der Version **V2.80** und einem
+  eigenen Zustandsaufbau (nach den Analysen von OpenBM98). Andere Versionen werden abgelehnt. Die Seite „Spielstand“ öffnet eine
+  Datei über einen Dialog; Strg+S speichert sie zusammen mit den anderen geänderten Dateien.
+- Bearbeitbar: **Kasse** und **Kreditlimit** des gewählten Managers (vier Menschen-Slots und ein Hilfskontext), der **Tageszähler**
+  (0 = 04.07.1998; das Datum wird nach dem gregorianischen Kalender ab diesem Tag gezeigt) und die **Namen** der vier Namenspools.
+  Die Kopfzeile zeigt die lesbaren Angaben aus dem Vorspann (Datum, Manager, Verein) und warnt, wenn die Prüfsumme nicht stimmt.
+- Alles andere (der übrige Zustand, 7780 Zusatzbytes, Vorspann, Schlüssel) bleibt Byte für Byte erhalten. Ein unverändert
+  gespeicherter Spielstand ist byte-identisch; beim ersten Speichern entsteht `game.97.bak`, danach wird die geschriebene
+  Datei erneut gelesen und geprüft.
+- Getestet mit einem echten Spielstand der Referenz-Installation (`bm98_save_tests <game.97>`, beim Konfigurieren
+  `-DBM98_SAVE=<Datei>`): Prüfsumme, Verein des Managers, Namen, Bearbeitung, Neu-Laden. **Nicht** geprüft: dass das Spiel einen
+  bearbeiteten Spielstand lädt; bitte zuerst an einer Kopie ausprobieren. Der Tageszähler wird vom Spiel mit seinem eigenen Kalender
+  gedeutet; weite Sprünge können Ereignisse (Saisonwechsel, Verträge) überspringen.

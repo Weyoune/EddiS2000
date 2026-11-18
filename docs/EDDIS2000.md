@@ -254,8 +254,8 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 - `GFX.BIN` ist 51 MB groß. Beim ersten Speichern entsteht eine Sicherungskopie `GFX.BIN.bak` (gleich groß), danach werden nur
   die geänderten Bilder an ihrer Stelle in die Datei geschrieben. Ein Bild behält immer seine Größe; beim Ersetzen aus einer
   Bilddatei wird sie auf die Größe des Bildes im Spiel angepasst (durchsichtige Stellen lassen das alte Bild stehen).
-- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: einige `GRAFIK\*.IMG` (`STADION`, `SPKO0`, `HAND`, `KARTEN`, `ALPHA41`),
-  Spielerbilder (`SPBILDER`), die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
+- **Nicht enthalten**, weil das Format noch nicht entschlüsselt ist: einige `ALPHA*.IMG` (Größe oder Aufbau unbekannt),
+  die Aufstellungsvorlage `M3.DAT` (anders als bei BMH) und der Schreibtisch `M3.MEN`
   (Größe und Symbole von BM98 sind nicht belegt). Für **BM97** wurde nichts davon an Originaldateien geprüft; die Seiten sind
   dieselben, aber ohne Gewähr.
 - Die Seite „Namen“ und die Club-Filter der Spielerseite nennen die Liga; Test: `bm98_tests <BM98-Ordner>` (`-DBM98_DATA=<Ordner>` beim Konfigurieren).
@@ -305,3 +305,21 @@ ein Wert „extra“, pro Zeichen die x-Lage im Streifen und die Breite, danach 
 Hintergrund) und ein Endbyte. Die Vorschau nimmt die Palette der Datei; eine Palette aus lauter Nullen ersetzt das Spiel durch Schwarz/Weiß, das macht der
 Editor ebenso. Eine unveränderte Schrift wird Byte für Byte zurückgeschrieben (geprüft an allen Dateien). Nicht untersucht: das genaue Verhalten
 des Spiels beim Zeichnen (Zeilenabstand = Wert „extra“ ist vermutet) und wozu bei AR20/AR24 das Leerzeichen dieselben Spalten wie das „!“ belegt.
+
+### Rohbilder, Spielerbilder und ALPHA41
+
+Die übrigen Bilddateien haben keinen Kopf und werden mit festen Größen gelesen, wie es der Spielcode tut (nach den Stellen in `BM98.EXE`):
+
+| Datei | Inhalt |
+|---|---|
+| `GRAFIK\HAND.IMG` | 5 Bilder 60 x 54, nur RGB565 |
+| `GRAFIK\KARTEN.IMG` | 1 Bild 114 x 23 (Karten), RGB565 und dahinter die RGB555-Fassung |
+| `GRAFIK\SPKO0.IMG` | 1 Bild 160 x 90 (ein Torwart-Foto), RGB565 und RGB555; im gefundenen Code wird der Dateiname nicht verwendet |
+| `GRAFIK\STADION.IMG` | 116 Bilder, eine Tabelle von Adressen am Anfang, je Bild Breite, Höhe, RGB565, RGB555 (das Stadion von oben, Rahmen, Tafeln) |
+| `SPBILDER\SPPIC.BIN` | 2600 Spielerporträts 40 x 46, RGB565, je 3680 Byte; das Spiel liest Bild Nr. (Spieler-Nr. modulo 2599) |
+| `GRAFIK\ALPHA41.IMG` | wie die anderen ALPHA-Dateien, aber ohne „IMAG“-Kopf: roh 5 Ebenen für 640 x 480 |
+
+Alle erscheinen auf der Seite „Bilder (ALL)“ unter „GRAFIK (Rohbilder)“ und „SPBILDER (Spielerbilder)“ (Anzeige, PNG speichern, aus PNG ersetzen).
+Beim Ersetzen wird in der Containerdatei nur der Bereich des Bildes geändert (getestet: bei SPPIC.BIN und STADION.IMG ändern sich nur Bytes des
+gewählten Bildes, die Dateigröße bleibt); die RGB555-Fassung wird mitgeführt. `SPPIC.BIN` ist 9,5 MB, die Sicherung `.bak` entsteht beim ersten Speichern.
+Offen bleiben: `ALPHA0.IMG` (kein Bild im Format Breite mal Höhe, das Spiel liest Kacheln zu 4096 Byte) und `ALPHA1.IMG`, `ALPHA50.IMG`, `ALPHA51.IMG` (Größen unbekannt, nur Anzeige geschätzt).

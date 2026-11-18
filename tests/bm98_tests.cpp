@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
         fs::path w = fs::temp_directory_path() / "eddi_bm98_ovl";
         fs::remove_all(w);
         fs::create_directories(w / "GRAFIK");
-        for (const char* nm : {"ALPHA12.IMG", "ALPHA13.IMG", "ALPHA0.IMG"})
+        for (const char* nm : {"ALPHA12.IMG", "ALPHA13.IMG", "ALPHA0.IMG", "ALPHA41.IMG"})
             if (fs::exists(fs::path(argv[1]) / "GRAFIK" / nm)) fs::copy_file(fs::path(argv[1]) / "GRAFIK" / nm, w / "GRAFIK" / nm);
         eddi::Bm98AllDoc od(w);
         CHECK(od.load(3) && od.count() >= 2);
@@ -262,6 +262,52 @@ int main(int argc, char** argv) {
         CHECK(strip.size() == size_t(fe.strip_width(h)) * size_t(fe.height(h)) * 4);
         CHECK(fe.import_strip_bgra(h, strip.data(), fe.strip_width(h), fe.height(h)) && !fe.dirty());  // the exported strip maps back to the same indices
         std::printf("   fonts: %zu files, HELV08 strip %d x %d, %zu colours\n", fe.count(), fe.strip_width(h), fe.height(h), used.size());
+        fs::remove_all(w);
+    }
+    // raw pictures: HAND, KARTEN, SPKO0, STADION (folder 4) and the player portraits of SPPIC.BIN (folder 5)
+    if (fs::exists(fs::path(argv[1]) / "GRAFIK" / "STADION.IMG") && fs::exists(fs::path(argv[1]) / "SPBILDER" / "SPPIC.BIN")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_raw";
+        fs::remove_all(w);
+        fs::create_directories(w / "GRAFIK");
+        fs::create_directories(w / "SPBILDER");
+        for (const char* nm : {"HAND.IMG", "KARTEN.IMG", "SPKO0.IMG", "STADION.IMG", "ALPHA41.IMG"})
+            if (fs::exists(fs::path(argv[1]) / "GRAFIK" / nm)) fs::copy_file(fs::path(argv[1]) / "GRAFIK" / nm, w / "GRAFIK" / nm);
+        fs::copy_file(fs::path(argv[1]) / "SPBILDER" / "SPPIC.BIN", w / "SPBILDER" / "SPPIC.BIN");
+        eddi::Bm98AllDoc rd(w);
+        CHECK(rd.load(4) && rd.count() == 5 + 1 + 1 + 116);
+        size_t karten = 0;
+        for (size_t i = 0; i < rd.count(); ++i)
+            if (rd.name(i) == "KARTEN") karten = i;
+        CHECK(rd.width(karten) == 114 && rd.height(karten) == 23 && rd.editable(karten) && rd.readable(karten));
+        auto before = em::read_file(w / "GRAFIK" / "KARTEN.IMG");
+        std::vector<uint8_t> green(8 * 8 * 4, 0);
+        for (size_t k = 0; k < green.size(); k += 4) green[k + 1] = 255, green[k + 3] = 255;
+        CHECK(rd.import_bgra(karten, green.data(), 8, 8) && rd.changed(karten) && rd.dirty());
+        CHECK(rd.save() && !rd.dirty() && fs::exists(w / "GRAFIK" / "KARTEN.IMG.bak"));
+        auto after = em::read_file(w / "GRAFIK" / "KARTEN.IMG");
+        CHECK(after.size() == before.size() && after[0] == 0xE0 && after[1] == 0x07 && after[5244] == 0xE0 && after[5245] == 0x03);  // 565 green and its 555 copy
+        // STADION: only the edited picture's bytes may change
+        eddi::Bm98AllDoc sd(w);
+        CHECK(sd.load(4));
+        size_t st = 0;
+        for (size_t i = 0; i < sd.count(); ++i)
+            if (sd.name(i) == "STADION 5") st = i;
+        auto sbefore = em::read_file(w / "GRAFIK" / "STADION.IMG");
+        CHECK(sd.import_bgra(st, green.data(), 8, 8) && sd.save());
+        auto safter = em::read_file(w / "GRAFIK" / "STADION.IMG");
+        size_t diff = 0;
+        for (size_t i = 0; i < sbefore.size(); ++i) diff += sbefore[i] != safter[i];
+        CHECK(safter.size() == sbefore.size() && diff > 0 && diff <= size_t(sd.width(st)) * size_t(sd.height(st)) * 4);
+        eddi::Bm98AllDoc pd(w);
+        CHECK(pd.load(5) && pd.count() == 2600 && pd.width(7) == 40 && pd.height(7) == 46);
+        auto pbefore = em::read_file(w / "SPBILDER" / "SPPIC.BIN");
+        CHECK(pd.import_bgra(7, green.data(), 8, 8) && pd.save());
+        auto pafter = em::read_file(w / "SPBILDER" / "SPPIC.BIN");
+        size_t pdiff = 0, outside = 0;
+        for (size_t i = 0; i < pbefore.size(); ++i)
+            if (pbefore[i] != pafter[i]) ++pdiff, outside += i < 7 * 3680 || i >= 8 * 3680;
+        CHECK(pdiff > 0 && outside == 0 && pafter.size() == pbefore.size());
+        std::printf("   raw pictures: %zu in folder 4, 2600 portraits\n", rd.count());
         fs::remove_all(w);
     }
     // WAV sounds: scan, header info, replace with .bak

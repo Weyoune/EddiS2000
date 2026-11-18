@@ -47,8 +47,19 @@ private:
         std::unique_ptr<bm98::ImagPicture> imag;   // ALPHA<n>.IMG (IMAG) instead of an ALLF picture
         bool imag_kind = false, size_known = true;
         bm98::Bytes original;  // the file as read, to write the changed file against
+        // pictures stored raw inside a container file (HAND, KARTEN, SPKO0, STADION, SPPIC.BIN): RGB565 at off16, RGB555 copy at off15 (-1 = none)
+        bool raw_item = false;
+        int container = -1;
+        size_t off16 = 0;
+        long off15 = -1;
+    };
+    struct Container {
+        std::filesystem::path path;
+        bm98::Bytes data, orig;
     };
     bool ensure(size_t i);
+    bool load_raw(size_t folder);
+    std::vector<Container> containers_;
     std::filesystem::path root_;
     std::vector<File> files_;
     std::string status_;

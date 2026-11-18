@@ -66,6 +66,7 @@ namespace bm98 {
 struct ImagPicture {
     int width = 0, height = 0;
     bool packed = false;
+    bool headerless = false;   // ALPHA41.IMG: no "IMAG" header, the file is the 5 planes themselves
     Bytes skipped;           // the 12 bytes behind the pack header, kept as read
     Bytes data;              // 5 * w * h bytes: alpha, rgb555, rgb565
     Bytes original_data;

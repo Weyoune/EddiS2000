@@ -19,14 +19,16 @@ uint8_t expand(unsigned v, int bits) { return uint8_t((v << (8 - bits)) | (v >> 
 } // namespace
 
 const std::vector<std::string>& Bm98AllDoc::folders() {
-    static const std::vector<std::string> f = {"WAPPEN", "FASTGFX", "GRAFIK", "GRAFIK (ALPHA-Überlagerungen)"};
+    static const std::vector<std::string> f = {"WAPPEN", "FASTGFX", "GRAFIK", "GRAFIK (ALPHA-Überlagerungen)", "GRAFIK (Rohbilder)", "SPBILDER (Spielerbilder)"};
     return f;
 }
 
 bool Bm98AllDoc::load(size_t folder) {
     // keep edited pictures of other folders out of this simple model: the caller saves or discards before switching
     files_.clear();
+    containers_.clear();
     if (folder >= folders().size()) return false;
+    if (folder >= 4) return load_raw(folder);
     const bool overlays = folder == 3;
     fs::path dir = root_ / (overlays ? "GRAFIK" : folders()[folder]);
     std::error_code ec;
@@ -48,7 +50,13 @@ bool Bm98AllDoc::load(size_t folder) {
         std::ifstream in(p, std::ios::binary);
         unsigned char head[12] = {};
         in.read(reinterpret_cast<char*>(head), 12);
-        if (in.gcount() < 12 || std::memcmp(head, overlays ? "IMAG" : "ALLF", 4) != 0) continue;
+        bool magic_ok = in.gcount() >= 12 && std::memcmp(head, overlays ? "IMAG" : "ALLF", 4) == 0;
+        if (!magic_ok && overlays) {  // ALPHA41.IMG has no header: the game reads it raw (5 planes of 640 x 480)
+            int rw = 0, rh = 0;
+            std::error_code sec;
+            magic_ok = bm98::imag_size(std::atoi(p.filename().string().c_str() + 5), rw, rh) && fs::file_size(p, sec) == 5u * size_t(rw) * size_t(rh);
+        }
+        if (!magic_ok) continue;
         File f;
         f.imag_kind = overlays;
         f.path = p;
@@ -67,6 +75,7 @@ bool Bm98AllDoc::load(size_t folder) {
 
 bool Bm98AllDoc::ensure(size_t i) {
     File& f = files_.at(i);
+    if (f.raw_item) return true;
     if (f.tried) return f.ok;
     f.tried = true;
     try {
@@ -96,10 +105,20 @@ bool Bm98AllDoc::ensure(size_t i) {
 }
 
 bool Bm98AllDoc::readable(size_t i) { return ensure(i); }
-bool Bm98AllDoc::editable(size_t i) { return ensure(i) && (files_[i].imag_kind ? files_[i].size_known : files_[i].pic->rgb565.present); }
+bool Bm98AllDoc::editable(size_t i) {
+    if (!ensure(i)) return false;
+    if (files_[i].raw_item) return true;
+    return files_[i].imag_kind ? files_[i].size_known : files_[i].pic->rgb565.present;
+}
 
 bool Bm98AllDoc::changed(size_t i) const {
     const File& f = files_.at(i);
+    if (f.raw_item) {
+        const Container& k = containers_[size_t(f.container)];
+        const long n = long(f.w) * f.h * 2;
+        if (!std::equal(k.data.begin() + long(f.off16), k.data.begin() + long(f.off16) + n, k.orig.begin() + long(f.off16))) return true;
+        return f.off15 >= 0 && !std::equal(k.data.begin() + f.off15, k.data.begin() + f.off15 + n, k.orig.begin() + f.off15);
+    }
     if (f.imag) return f.imag->changed();
     return f.ok && f.pic && (f.pic->rgb565.changed() || f.pic->rgb555.changed());
 }
@@ -113,6 +132,12 @@ bool Bm98AllDoc::dirty() const {
 bool Bm98AllDoc::save() {
     size_t n = 0;
     try {
+        for (Container& k : containers_) {  // raw pictures live in container files: write each changed container once
+            if (k.data == k.orig) continue;
+            safe_write(k.path, k.data);
+            k.orig = k.data;
+            ++n;
+        }
         for (size_t i = 0; i < files_.size(); ++i) {
             if (!changed(i)) continue;
             File& f = files_[i];
@@ -144,6 +169,19 @@ bool Bm98AllDoc::save() {
 
 std::vector<uint8_t> Bm98AllDoc::export_bgra(size_t i) {
     if (!ensure(i)) return {};
+    if (files_[i].raw_item) {
+        const File& f = files_[i];
+        const bm98::Bytes& d = containers_[size_t(f.container)].data;
+        std::vector<uint8_t> out(size_t(f.w) * size_t(f.h) * 4);
+        for (size_t k = 0; k < size_t(f.w) * size_t(f.h); ++k) {
+            unsigned v = d[f.off16 + k * 2] | d[f.off16 + k * 2 + 1] << 8;
+            out[k * 4] = expand(v & 31, 5);
+            out[k * 4 + 1] = expand((v >> 5) & 63, 6);
+            out[k * 4 + 2] = expand((v >> 11) & 31, 5);
+            out[k * 4 + 3] = 255;
+        }
+        return out;
+    }
     if (files_[i].imag) {  // colour from the RGB565 plane, opaque (the alpha plane is a blend level, not shown)
         bm98::ImagPicture& m = *files_[i].imag;
         const size_t n = size_t(m.width) * size_t(m.height);
@@ -196,6 +234,25 @@ bool Bm98AllDoc::import_bgra(size_t i, const uint8_t* bgra, int w, int h) {
         status_ = "Dieses Bild lässt sich nicht bearbeiten (kein 16-Bit-Bild)";
         return false;
     }
+    if (files_[i].raw_item) {
+        File& f = files_[i];
+        bm98::Bytes& d = containers_[size_t(f.container)].data;
+        for (int y = 0; y < f.h; ++y)
+            for (int x = 0; x < f.w; ++x) {
+                const uint8_t* s = bgra + (size_t(y * h / f.h) * size_t(w) + size_t(x * w / f.w)) * 4;
+                unsigned v = (s[2] >> 3) << 11 | (s[1] >> 2) << 5 | (s[0] >> 3);
+                const size_t o = size_t(y) * size_t(f.w) + size_t(x);
+                d[f.off16 + o * 2] = uint8_t(v);
+                d[f.off16 + o * 2 + 1] = uint8_t(v >> 8);
+                if (f.off15 >= 0) {
+                    unsigned c = bm98::rgb565_to_555(uint16_t(v));
+                    d[size_t(f.off15) + o * 2] = uint8_t(c);
+                    d[size_t(f.off15) + o * 2 + 1] = uint8_t(c >> 8);
+                }
+            }
+        status_ = "Bild ersetzt (auf die Größe des Originals gebracht)";
+        return true;
+    }
     if (files_[i].imag) {
         bm98::ImagPicture& m = *files_[i].imag;
         uint8_t* c565 = m.rgb565();
@@ -233,8 +290,83 @@ bool Bm98AllDoc::import_bgra(size_t i, const uint8_t* bgra, int w, int h) {
     return true;
 }
 
+// Raw pictures of the files that are not ALLF/IMAG: layouts as read by the game (BM98.EXE):
+//   HAND.IMG    5 pictures 60 x 54, RGB565 only (sub_498BB9: offset 6480 * n)
+//   KARTEN.IMG  114 x 23, RGB565 at 0 and the RGB555 copy at 5244 (the two sub_40DC84 calls of the card drawing)
+//   SPKO0.IMG   160 x 90, RGB565 then RGB555 (a goalkeeper photo; no code using this file name was found)
+//   STADION.IMG table of u32 offsets (ends where the offset equals the file size, then junk), each entry u32 w, u32 h, RGB565, RGB555 (sub_4C5A37)
+//   SPBILDER\SPPIC.BIN  2600 portraits 40 x 46 RGB565, 3680 bytes each (seek 3680 * (player % 2599))
+bool Bm98AllDoc::load_raw(size_t folder) {
+    auto add_container = [&](const fs::path& p) -> int {
+        std::error_code ec;
+        if (!fs::is_regular_file(p, ec)) return -1;
+        Container k;
+        k.path = p;
+        k.data = em::read_file(p);
+        k.orig = k.data;
+        containers_.push_back(std::move(k));
+        return int(containers_.size()) - 1;
+    };
+    auto add_item = [&](int c, const std::string& name, int w, int h, size_t off16, long off15) {
+        const bm98::Bytes& d = containers_[size_t(c)].data;
+        const size_t n = size_t(w) * size_t(h) * 2;
+        if (off16 + n > d.size() || (off15 >= 0 && size_t(off15) + n > d.size())) return;
+        File f;
+        f.raw_item = true;
+        f.tried = f.ok = true;
+        f.container = c;
+        f.path = containers_[size_t(c)].path;
+        f.name = name;
+        f.w = w;
+        f.h = h;
+        f.off16 = off16;
+        f.off15 = off15;
+        files_.push_back(std::move(f));
+    };
+    try {
+        if (folder == 5) {
+            int c = add_container(root_ / "SPBILDER" / "SPPIC.BIN");
+            if (c < 0) {
+                status_ = "SPBILDER\\SPPIC.BIN gibt es in diesem Spiel nicht";
+                return false;
+            }
+            const size_t n = containers_[size_t(c)].data.size() / 3680;
+            for (size_t i = 0; i < n; ++i) add_item(c, "Spieler " + std::to_string(i), 40, 46, i * 3680, -1);
+            status_ = std::to_string(files_.size()) + " Spielerbilder (40 x 46)";
+            return true;
+        }
+        const fs::path dir = root_ / "GRAFIK";
+        if (int c = add_container(dir / "HAND.IMG"); c >= 0)
+            for (size_t i = 0; i < containers_[size_t(c)].data.size() / 6480; ++i) add_item(c, "HAND " + std::to_string(i), 60, 54, i * 6480, -1);
+        if (int c = add_container(dir / "KARTEN.IMG"); c >= 0) add_item(c, "KARTEN", 114, 23, 0, 5244);
+        if (int c = add_container(dir / "SPKO0.IMG"); c >= 0) add_item(c, "SPKO0", 160, 90, 0, 160 * 90 * 2);
+        if (int c = add_container(dir / "STADION.IMG"); c >= 0) {
+            const bm98::Bytes& d = containers_[size_t(c)].data;
+            for (size_t i = 0; i * 4 + 4 <= d.size(); ++i) {
+                const size_t off = em::le32(d, i * 4);
+                if (off >= d.size() || off < 8 || off + 8 > d.size()) break;  // the table ends with the file size (then junk)
+                const size_t w = em::le32(d, off), h = em::le32(d, off + 4);
+                if (w == 0 || h == 0 || w > 4096 || h > 4096 || off + 8 + 4 * w * h > d.size()) break;
+                add_item(c, "STADION " + std::to_string(i), int(w), int(h), off + 8, long(off + 8 + 2 * w * h));
+            }
+        }
+        status_ = std::to_string(files_.size()) + " Rohbilder (HAND, KARTEN, SPKO0, STADION)";
+        return !files_.empty();
+    } catch (const std::exception& e) {
+        status_ = std::string("Rohbilder nicht lesbar: ") + e.what();
+        return false;
+    }
+}
+
 void Bm98AllDoc::reset(size_t i) {
     File& f = files_.at(i);
+    if (f.raw_item) {
+        Container& k = containers_[size_t(f.container)];
+        const long n = long(f.w) * f.h * 2;
+        std::copy_n(k.orig.begin() + long(f.off16), n, k.data.begin() + long(f.off16));
+        if (f.off15 >= 0) std::copy_n(k.orig.begin() + f.off15, n, k.data.begin() + f.off15);
+        return;
+    }
     if (f.imag) {
         f.imag->data = f.imag->original_data;
         return;

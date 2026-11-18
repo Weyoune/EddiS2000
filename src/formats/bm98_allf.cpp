@@ -227,7 +227,17 @@ bool imag_size(int n, int& w, int& h) {
 }
 
 ImagPicture decode_imag(const Bytes& f, int width, int height) {
-    if (f.size() < 9 || std::memcmp(f.data(), "IMAG", 4) != 0) throw em::FormatError("keine IMAG-Datei");
+    const bool signature = f.size() >= 4 && std::memcmp(f.data(), "IMAG", 4) == 0;
+    if (!signature && width > 0 && height > 0 && f.size() == 5 * size_t(width) * size_t(height)) {
+        ImagPicture raw;  // the game reads a file without the IMAG signature as raw data (ALPHA41.IMG)
+        raw.headerless = true;
+        raw.width = width;
+        raw.height = height;
+        raw.data = f;
+        raw.original_data = f;
+        return raw;
+    }
+    if (f.size() < 9 || !signature) throw em::FormatError("keine IMAG-Datei");
     if (size_t(em::le32(f, 4)) + 9 != f.size()) throw em::FormatError("IMAG: Längenfeld passt nicht zur Dateigröße");
     ImagPicture pic;
     Bytes data;
@@ -256,6 +266,7 @@ ImagPicture decode_imag(const Bytes& f, int width, int height) {
 
 Bytes encode_imag(const ImagPicture& pic, const Bytes& original) {
     if (!pic.changed()) return original;
+    if (pic.headerless) return pic.data;
     Bytes out = {'I', 'M', 'A', 'G'};
     Bytes body;
     if (pic.packed) {

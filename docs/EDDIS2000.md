@@ -357,14 +357,14 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
   Das Team-Programm `TEAMED.EXE` des Spiels berechnet die Stärken der Vereine 0 bis 63 beim Speichern neu; hier werden die Werte so übernommen, wie man sie eingibt.
 - Spielstände (`*.MAN`, 34381 Byte): rollender Schlüssel (`c = K + (K xor p)`, `K += 0xd7`), zwei Prüfsummen, Rohbytes am Anfang und Ende. Ein unveränderter Spielstand wird Byte für Byte
   zurückgeschrieben (geprüft). Die Vereinsreihenfolge im Spielstand ist gemischt: der Verein eines Managers steht über seinen Index in der **Tabelle des Spielstands**, nicht in `MANA.DAT`.
-  Der Rest des Spielstands (Finanzen, Kalender, Tabellen, Spielerwerte) ist im Port nur teilweise gedeutet und wird hier nicht bearbeitet. Das Spiel verweigert das mehrfache Laden desselben
+  Weitere Zahlenfelder bearbeitet die Seite „Spielstand-Werte“ (siehe unten); Kalender, Tabellen und Spielplan sind nicht dabei. Das Spiel verweigert das mehrfache Laden desselben
   Spielstands in einer Sitzung (Spielstand-Nr.); bearbeitete Spielstände zuerst an einer Kopie ausprobieren.
 - Test: `bmp_tests <BMP-Ordner>` (`-DBMP_DATA=<Ordner>` beim Konfigurieren). **Nicht geprüft:** dass das Spiel bearbeitete Dateien lädt.
 - Bilder: Die Dateien enthalten nur Palettenindizes (Sprites 0 bis 31, Fotos 0 bis 15 als Graustufen, Vollbilder bis 254); die Farben stammen aus `PIC\1.PAL`. Das Packverfahren (RLE) ist das des Spiels:
   von den 162 Dateien packt der Editor 155 Byte für Byte genauso; bei 7 (6 Vollbilder und 1 Sprite) trennt die Originaldatei lange Läufe anders (vermutlich mit einem anderen Programm erzeugt), das Bild bleibt
   in jedem Fall gleich. Unveränderte Bilder werden nicht neu geschrieben, beim Speichern entsteht je Bild einmalig `.bak`. `WAPPEN*.LBM` (IFF-Vorlagen für den Import im Team-Programm) werden nicht gelesen; Wappen
   kommen aus PNG. Die Wappennummer (Bild) eines Vereins ändert man auf der Seite „Vereine“.
-- Geplant (noch nicht enthalten): weitere Spielstandfelder, Bearbeiten der Musiknoten.
+- Geplant (noch nicht enthalten): Bearbeiten der Musiknoten; weitere Spielstandfelder, die auch im Port noch nicht gedeutet sind.
 
 ### Torszenen (BMP)
 
@@ -407,3 +407,20 @@ bearbeiteten Abbild verglichen.
 - Strg+S schreibt die EXE (beim ersten Mal `BMP.EXE.bak`). Test: Entpacken und Lesen der echten `BMP.EXE`, Ändern eines Bits ändert genau ein Byte der Datei, erneutes Entpacken passt.
 - **Nicht geprüft:** dass das Spiel mit der geänderten EXE startet und die Schrift zeigt; geändert wird nur ein Datenbyte, aber die EXE wird von keinem Prüfsummenverfahren im Editor geschützt (EXEPACK hat keine).
   Bitte zuerst an einer Kopie des Spielordners probieren.
+
+### Spielstand-Werte (BMP)
+
+Die Seite „Spielstand-Werte“ bearbeitet die Zahlenfelder des geöffneten Spielstands (Seite „Spielstand“ → „Spielstand öffnen“). Der Aufbau der Datensätze stammt aus `docs/re/logic/state.md` und dem Quelltext
+`state.rs` des Ports bundesliga-manager-rs; an der echten Datei bestätigt: Manager 0 hat Kontostand 1 500 000 DM (Startwert) und den Verein 42 (Borussia Dortmund), der erste Kaderplatz ist der Torwart „G. KOBEL“.
+Oben wählt man die Tabelle, links die Zeile, rechts ändert man die Zahlen und drückt „Übernehmen“.
+
+| Tabelle | Zeilen | Felder |
+|---|---|---|
+| Manager | 4 | Verein-Nr., Kontostand, Fans, Beliebtheit, Meistertitel, Pokalsiege, Liga, Trainingsstärke, Aufstellungsregler, 7 Stadionwerte (aktuell), Bankkredite (Restschuld, Zins) |
+| Vereine | 200 | Form, aktuelle Stärke und Basisstärke (Abwehr, Mittelfeld, Angriff) |
+| Spieler | 151 | Alter, drei Fähigkeiten (der Mittelwert wird mitgeführt), Positionswert (0–24 Tor, 25–49 Abwehr, 50–74 Mittelfeld, 75–99 Sturm), Besitzer, Saisontore und -spiele, Verein |
+| Kader | 25 Plätze je Kader (4 Manager und Transferliste) | Spieler-Nr., Karten, Tore, Spiele, Status (frei, gesperrt, verletzt), Aufstellungsplatz, Vertragsjahre, Leihe, Sperre, Tendenz, Fähigkeiten, Erschöpfung |
+
+- Geprüft wird nur der Zahlenbereich des Feldes (Byte 0 bis 255, 32-Bit-Zahlen mit Vorzeichen), **nicht der Sinn**: ein Kader mit doppelter Spieler-Nr. oder ein Kontostand von mehreren Milliarden kann das Spiel durcheinanderbringen.
+  Der Kontostand wird in DM als 32-Bit-Zahl gespeichert. Bearbeitete Spielstände zuerst an einer Kopie ausprobieren; das Spiel lehnt außerdem einen Spielstand ab, dessen Nummer in der laufenden Sitzung schon geladen wurde.
+- Die Stadionwerte heißen nach dem Port: Eintrag 4 Flutlicht, 5 Anzeigetafel, 6 Zustand, 7 Komfort (die ersten drei sind Größenwerte); es werden die aktuellen Werte bearbeitet, nicht die im Bau befindlichen.

@@ -74,6 +74,22 @@ public:
     int difficulty_level() const;                                    // 5 - user level (block 42)
     uint32_t save_id() const;
 
+    // ---- numeric fields of the records (layouts from docs/re/logic/state.md of the port "bundesliga-manager-rs") ----
+    enum class Table { Manager, Club, Player, Squad };
+    struct FieldDef {
+        const char* name;       // German caption
+        size_t offset;          // inside the record
+        int size;               // 1, 2 or 4 bytes (little endian)
+        bool is_signed;
+        long long lo, hi;       // allowed range
+    };
+    static const std::vector<FieldDef>& fields(Table t);
+    // rows: managers 4, clubs 200, players 151, squads: 25 slots of the squad `sub` (0..3 managers, 4 = transfer list)
+    static size_t rows(Table t) { return t == Table::Manager ? kManagers : t == Table::Club ? kClubs : t == Table::Player ? kPlayers : 25; }
+    long long field(Table t, size_t row, size_t k, size_t sub = 0) const;
+    bool set_field(Table t, size_t row, size_t k, long long v, size_t sub = 0);
+    std::string row_label(Table t, size_t row, size_t sub = 0) const;  // name of the manager, club, player (or the player of the squad slot)
+
 private:
     std::filesystem::path file_;
     bmp::ManSave s_;

@@ -184,6 +184,103 @@ bool BmpSaveDoc::set_text(size_t off, size_t max_len, const std::string& utf8) {
     return true;
 }
 
+namespace {
+constexpr size_t kSquadTable = 0x5398, kSquadStride = 52;
+
+size_t record_offset(BmpSaveDoc::Table t, size_t row, size_t sub) {
+    switch (t) {
+    case BmpSaveDoc::Table::Manager: return kManagerTable + row * kManagerStride;
+    case BmpSaveDoc::Table::Club: return kClubTable + row * kClubStride;
+    case BmpSaveDoc::Table::Player: return kPlayerTable + row * kPlayerStride;
+    default: return kSquadTable + (sub * 25 + row) * kSquadStride;
+    }
+}
+} // namespace
+
+const std::vector<BmpSaveDoc::FieldDef>& BmpSaveDoc::fields(Table t) {
+    // clang-format off
+    static const std::vector<FieldDef> manager = {
+        {"Verein-Nr. (100 = keiner)", 0x1e, 1, false, 0, 255}, {"Kontostand (DM)", 0x1f0, 4, true, -2000000000LL, 2000000000LL}, {"Fans", 0x1dc, 2, false, 0, 65535},
+        {"Beliebtheit", 0x10a, 1, false, 0, 255}, {"Meistertitel", 0x39, 1, false, 0, 255}, {"DFB-Pokal-Siege", 0x3a, 1, false, 0, 255}, {"Europapokal 1", 0x3b, 1, false, 0, 255},
+        {"Europapokal 2", 0x3c, 1, false, 0, 255}, {"Europapokal 3", 0x3d, 1, false, 0, 255}, {"Liga (0 = Bundesliga, 1 = 2. BL, 2 = Amateure)", 0x138, 1, false, 0, 255},
+        {"Trainingsstärke (0 bis 34)", 0x13f, 1, false, 0, 255}, {"Aufstellungsregler (0 bis 34)", 0x131, 1, false, 0, 255},
+        {"Stadion 1 (aktuell)", 0x15e, 4, true, -2000000000LL, 2000000000LL}, {"Stadion 2 (aktuell)", 0x166, 4, true, -2000000000LL, 2000000000LL}, {"Stadion 3 (aktuell)", 0x16e, 4, true, -2000000000LL, 2000000000LL},
+        {"Stadion 4: Flutlicht", 0x176, 4, true, -2000000000LL, 2000000000LL}, {"Stadion 5: Anzeigetafel", 0x17e, 4, true, -2000000000LL, 2000000000LL},
+        {"Stadion 6: Zustand", 0x186, 4, true, -2000000000LL, 2000000000LL}, {"Stadion 7: Komfort", 0x18e, 4, true, -2000000000LL, 2000000000LL},
+        {"Bankkredit 1: Restschuld", 0x1fc + 12 * 18, 4, true, -2000000000LL, 2000000000LL}, {"Bankkredit 1: Zins je Zahltag", 0x1fc + 12 * 18 + 4, 4, true, -2000000000LL, 2000000000LL},
+        {"Bankkredit 2: Restschuld", 0x1fc + 13 * 18, 4, true, -2000000000LL, 2000000000LL}, {"Bankkredit 3: Restschuld", 0x1fc + 14 * 18, 4, true, -2000000000LL, 2000000000LL},
+    };
+    static const std::vector<FieldDef> club = {
+        {"Form (Moral)", 0x17, 1, false, 0, 255}, {"Stärke Abwehr (aktuell)", 0x18, 1, false, 0, 255}, {"Stärke Mittelfeld (aktuell)", 0x19, 1, false, 0, 255}, {"Stärke Angriff (aktuell)", 0x1a, 1, false, 0, 255},
+        {"Basisstärke Abwehr", 0x1b, 1, false, 0, 255}, {"Basisstärke Mittelfeld", 0x1c, 1, false, 0, 255}, {"Basisstärke Angriff", 0x1d, 1, false, 0, 255},
+    };
+    static const std::vector<FieldDef> player = {
+        {"Alter", 0x1a, 1, false, 0, 255}, {"Fähigkeit 1", 0x1c, 1, false, 0, 255}, {"Fähigkeit 2", 0x1d, 1, false, 0, 255}, {"Fähigkeit 3", 0x1e, 1, false, 0, 255},
+        {"Positionswert (0-24 Tor, 25-49 Abwehr, 50-74 Mittelfeld, 75-99 Sturm)", 0x1f, 1, false, 0, 255}, {"Besitzer (Manager 0-3, 5 = keiner)", 0x21, 1, false, 0, 255},
+        {"Saisontore", 0x22, 1, false, 0, 255}, {"Saisonspiele", 0x23, 1, false, 0, 255}, {"Verein-Nr. (255 = keiner)", 0x24, 1, false, 0, 255},
+    };
+    static const std::vector<FieldDef> squad = {
+        {"Spieler-Nr. (0 = leer)", 0x0f, 1, false, 0, 150}, {"Rote Karten", 0x00, 1, false, 0, 255}, {"Gelbe Karten", 0x01, 1, false, 0, 255}, {"Tore Liga", 0x03, 1, false, 0, 255},
+        {"Tore Pokal", 0x04, 1, false, 0, 255}, {"Tore Europa", 0x05, 1, false, 0, 255}, {"Spiele Liga", 0x06, 1, false, 0, 255}, {"Spiele Pokal", 0x07, 1, false, 0, 255}, {"Spiele Europa", 0x08, 1, false, 0, 255},
+        {"Status (0 frei, 1 gesperrt, 2 verletzt, 3 nicht verfügbar; Bits 6-7 Transfer)", 0x09, 1, false, 0, 255}, {"Aufstellungsplatz (0 = nicht dabei, 1-11 Start, 12+ Bank)", 0x0a, 1, false, 0, 255},
+        {"Vertrag (Jahre)", 0x0b, 1, false, 0, 255}, {"Leihe (99 = Leihpreis)", 0x0c, 1, false, 0, 255}, {"Restsperre (Spiele)", 0x0d, 1, false, 0, 255}, {"Tendenz (35 bis 65)", 0x0e, 1, false, 0, 255},
+        {"Fähigkeit 1", 0x10, 1, false, 0, 255}, {"Fähigkeit 2", 0x11, 1, false, 0, 255}, {"Fähigkeit 3", 0x12, 1, false, 0, 255}, {"Erschöpfung", 0x13, 1, false, 0, 255},
+    };
+    // clang-format on
+    switch (t) {
+    case Table::Manager: return manager;
+    case Table::Club: return club;
+    case Table::Player: return player;
+    default: return squad;
+    }
+}
+
+long long BmpSaveDoc::field(Table t, size_t row, size_t k, size_t sub) const {
+    const auto& fd = fields(t);
+    if (row >= rows(t) || k >= fd.size() || (t == Table::Squad && sub > 4)) return 0;
+    const uint8_t* p = s_.at(record_offset(t, row, sub) + fd[k].offset);
+    unsigned long long v = 0;
+    for (int b = 0; b < fd[k].size; ++b) v |= (unsigned long long)p[b] << (8 * b);
+    if (fd[k].is_signed) {
+        const int bits = fd[k].size * 8;
+        if (v & (1ULL << (bits - 1))) return (long long)v - (1LL << bits);
+    }
+    return (long long)v;
+}
+
+bool BmpSaveDoc::set_field(Table t, size_t row, size_t k, long long v, size_t sub) {
+    const auto& fd = fields(t);
+    if (row >= rows(t) || k >= fd.size() || (t == Table::Squad && sub > 4)) return fail("Feld außerhalb des Bereichs");
+    if (v < fd[k].lo || v > fd[k].hi) return fail(std::string(fd[k].name) + ": Wert zwischen " + std::to_string(fd[k].lo) + " und " + std::to_string(fd[k].hi));
+    uint8_t* p = s_.at(record_offset(t, row, sub) + fd[k].offset);
+    const unsigned long long u = (unsigned long long)v;
+    bool diff = false;
+    for (int b = 0; b < fd[k].size; ++b) {
+        const uint8_t nb = uint8_t(u >> (8 * b));
+        if (p[b] != nb) diff = true;
+        p[b] = nb;
+    }
+    // the game keeps the mean of the three skills of a player in a field of its own: (s0 + s1 + s2) / 3
+    if (t == Table::Player && k >= 1 && k <= 3) {
+        uint8_t* base = s_.at(record_offset(t, row, sub));
+        base[0x1b] = uint8_t((base[0x1c] + base[0x1d] + base[0x1e]) / 3);
+    }
+    if (diff) touch();
+    return true;
+}
+
+std::string BmpSaveDoc::row_label(Table t, size_t row, size_t sub) const {
+    switch (t) {
+    case Table::Manager: return manager_name(row);
+    case Table::Club: return club_name(row);
+    case Table::Player: return player_name(row);
+    default: {
+        const int id = int(field(Table::Squad, row, 0, sub));
+        return id > 0 && id < int(kPlayers) ? player_name(size_t(id)) : std::string();
+    }
+    }
+}
+
 std::string BmpSaveDoc::manager_name(size_t m) const { return m < kManagers ? text(kManagerTable + m * kManagerStride, 28) : std::string(); }
 bool BmpSaveDoc::set_manager_name(size_t m, const std::string& n) { return m < kManagers ? set_text(kManagerTable + m * kManagerStride, 28, n) : fail("Manager außerhalb des Bereichs"); }
 int BmpSaveDoc::manager_club(size_t m) const { return m < kManagers ? *s_.at(kManagerTable + m * kManagerStride + 0x1e) : -1; }

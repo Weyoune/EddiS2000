@@ -41,6 +41,8 @@ enum {
     S_LIST = 5070, S_TRACK, S_FRAMELBL, S_PLAY, S_COPY, S_DEL, S_CANVAS, S_SHEET, S_OBJS, S_X, S_Y, S_SPR, S_APPLYOBJ, S_CX, S_CY, S_SND0, S_SND1, S_SND2, S_SND3, S_AUTHOR, S_APPLYMISC,
     T_LIST = 5300, T_PLAY, T_STOP, T_EXPORT, T_REPLACE, T_RESET, T_INFO,
     F_FONT = 5320, F_LIST, F_CANVAS, F_SAMPLE, F_INFO,
+    G_MODE = 5400, G_SUB, G_LIST, G_APPLY, G_INFO,
+    G_EDIT0 = 5410, G_LBL0 = 5440,   // up to 24 edit fields (5410..5433) with labels (5440..5463)
     S_L0 = 5200, S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_L8, S_L9,
     IDM_SAVE = 5100, IDM_EXIT,
 };
@@ -99,6 +101,10 @@ struct State {
     std::vector<uint8_t> b_bgra;
     int bw = 0, bh = 0;
     // crests (the 38 x 38 pictures of the German clubs)
+    // save game values (managers, clubs, players, squads)
+    HWND g_mode{}, g_sub{}, g_list{}, g_apply{}, g_info{};
+    HWND g_edit[24]{}, g_lbl[24]{};
+    long g_sel = -1;
     // fonts (compiled into BMP.EXE)
     std::unique_ptr<BmpFontDoc> fnt;
     HWND f_font{}, f_list{}, f_canvas{}, f_sample{}, f_info{};
@@ -275,6 +281,7 @@ void sv_rebuild() {
     sv_enable(sv_ok());
 }
 
+void gv_rebuild();
 void sv_open() {
     std::wstring init = S.folder.wstring();
     wchar_t file[MAX_PATH] = L"";
@@ -297,6 +304,7 @@ void sv_open() {
     SetWindowTextW(S.v_path, S.sv->file().wstring().c_str());
     sv_info();
     sv_rebuild();
+    gv_rebuild();
     set_status(S.sv->status());
     update_title();
 }
@@ -781,6 +789,75 @@ void sound_command(int id) {
     update_title();
 }
 
+// ---- save game values ---------------------------------------------------------------------------------------------------
+
+BmpSaveDoc::Table gv_table() {
+    switch (std::max<LRESULT>(0, SendMessageW(S.g_mode, CB_GETCURSEL, 0, 0))) {
+    case 0: return BmpSaveDoc::Table::Manager;
+    case 1: return BmpSaveDoc::Table::Club;
+    case 2: return BmpSaveDoc::Table::Player;
+    default: return BmpSaveDoc::Table::Squad;
+    }
+}
+size_t gv_sub() { return size_t(std::max<LRESULT>(0, SendMessageW(S.g_sub, CB_GETCURSEL, 0, 0))); }
+
+void gv_fill_edits() {
+    const auto& fd = BmpSaveDoc::fields(gv_table());
+    const bool ok = sv_ok() && S.g_sel >= 0 && size_t(S.g_sel) < BmpSaveDoc::rows(gv_table());
+    for (size_t k = 0; k < 24; ++k) {
+        const bool used = k < fd.size();
+        ShowWindow(S.g_edit[k], used ? SW_SHOW : SW_HIDE);
+        ShowWindow(S.g_lbl[k], used ? SW_SHOW : SW_HIDE);
+        if (!used) continue;
+        SetWindowTextW(S.g_lbl[k], widen(fd[k].name).c_str());
+        EnableWindow(S.g_edit[k], ok);
+        SetWindowTextW(S.g_edit[k], ok ? std::to_wstring(S.sv->field(gv_table(), size_t(S.g_sel), k, gv_sub())).c_str() : L"");
+    }
+    EnableWindow(S.g_apply, ok);
+}
+
+void gv_rebuild() {
+    S.g_sel = -1;
+    const auto t = gv_table();
+    const auto& fd = BmpSaveDoc::fields(t);
+    EnableWindow(S.g_sub, t == BmpSaveDoc::Table::Squad && sv_ok());
+    ShowWindow(S.g_sub, t == BmpSaveDoc::Table::Squad ? SW_SHOW : SW_HIDE);
+    const wchar_t* heads[4] = {L"Wert 1", L"Wert 2", L"Wert 3", L"Wert 4"};
+    for (int c = 0; c < 4; ++c) {
+        std::wstring h = size_t(c) < fd.size() ? widen(fd[size_t(c)].name) : heads[c];
+        LVCOLUMNW col{LVCF_TEXT};
+        col.pszText = h.data();
+        ListView_SetColumn(S.g_list, c + 2, &col);
+    }
+    ListView_SetItemCountEx(S.g_list, sv_ok() ? int(BmpSaveDoc::rows(t)) : 0, 0);
+    InvalidateRect(S.g_list, nullptr, TRUE);
+    gv_fill_edits();
+    if (sv_ok() && BmpSaveDoc::rows(t) > 0) select_row(S.g_list, t == BmpSaveDoc::Table::Player ? 1 : 0);
+    SetWindowTextW(S.g_info, sv_ok() ? L"Zeile wählen, Zahlen ändern, „Übernehmen“. Die Werte stammen aus der Beschreibung des Spielstands im Port bundesliga-manager-rs; der Editor prüft nur den Zahlenbereich, nicht den Sinn."
+                                    : L"Noch kein Spielstand geöffnet (Seite „Spielstand“ → „Spielstand öffnen“).");
+}
+
+void gv_apply() {
+    if (!sv_ok() || S.g_sel < 0) return;
+    const auto t = gv_table();
+    const auto& fd = BmpSaveDoc::fields(t);
+    bool ok = true;
+    for (size_t k = 0; ok && k < fd.size(); ++k) {
+        const std::wstring s = get_text(S.g_edit[k]);
+        wchar_t* end = nullptr;
+        const long long v = wcstoll(s.c_str(), &end, 10);
+        if (s.empty() || *end) {
+            set_status(std::string(fd[k].name) + ": bitte eine ganze Zahl eingeben");
+            return;
+        }
+        if (v != S.sv->field(t, size_t(S.g_sel), k, gv_sub())) ok = S.sv->set_field(t, size_t(S.g_sel), k, v, gv_sub());
+    }
+    set_status(ok ? "Werte übernommen (noch nicht gespeichert)" : S.sv->status());
+    gv_fill_edits();
+    InvalidateRect(S.g_list, nullptr, FALSE);
+    update_title();
+}
+
 // ---- fonts (in BMP.EXE) -----------------------------------------------------------------------------------------------
 
 constexpr int kFontZoom = 18;
@@ -925,6 +1002,13 @@ void show_page(int page) {
          S.s_snd[3], S.s_author, S.s_applymisc, S.s_l[0], S.s_l[1], S.s_l[2], S.s_l[3], S.s_l[4], S.s_l[5], S.s_l[6], S.s_l[7], S.s_l[8], S.s_l[9]}, page == 5);
     vis({S.t_list, S.t_play, S.t_stop, S.t_export, S.t_replace, S.t_reset, S.t_info}, page == 6);
     vis({S.f_font, S.f_list, S.f_canvas, S.f_sample, S.f_info}, page == 7);
+    vis({S.g_mode, S.g_list, S.g_apply, S.g_info}, page == 8);
+    ShowWindow(S.g_sub, page == 8 && gv_table() == BmpSaveDoc::Table::Squad ? SW_SHOW : SW_HIDE);
+    for (size_t k = 0; k < 24; ++k) {
+        const bool used = page == 8 && k < BmpSaveDoc::fields(gv_table()).size();
+        ShowWindow(S.g_edit[k], used ? SW_SHOW : SW_HIDE);
+        ShowWindow(S.g_lbl[k], used ? SW_SHOW : SW_HIDE);
+    }
     if (page != 5) scene_stop();
     if (page != 6) PlaySoundW(nullptr, nullptr, 0);
 }
@@ -967,6 +1051,17 @@ void layout() {
         MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
         MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
         MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 8) {
+        MoveWindow(S.g_mode, 4, top, 200, 200, TRUE);
+        MoveWindow(S.g_sub, 212, top, 200, 200, TRUE);
+        MoveWindow(S.g_list, 4, top + 30, 560, ah - 30, TRUE);
+        const int rx = 576;
+        for (size_t k = 0; k < 24; ++k) {
+            MoveWindow(S.g_lbl[k], rx, top + 4 + int(k) * 25 + 3, W - rx - 90, 18, TRUE);
+            MoveWindow(S.g_edit[k], W - 86, top + 4 + int(k) * 25, 80, 22, TRUE);
+        }
+        MoveWindow(S.g_apply, rx, top + 4 + 24 * 25 + 4, 140, 28, TRUE);
+        MoveWindow(S.g_info, rx + 150, top + 4 + 24 * 25 + 2, W - rx - 156, 34, TRUE);
     } else if (page == 7) {
         MoveWindow(S.f_font, 4, top, 220, 200, TRUE);
         MoveWindow(S.f_list, 4, top + 28, 220, ah - 28, TRUE);
@@ -1096,6 +1191,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (id >= B_EXPORT && id <= B_RESET) bilder_command(id);
         else if (id == W_IMPORT || id == W_RESET) wappen_command(id);
         else if (id >= T_PLAY && id <= T_RESET) sound_command(id);
+        else if ((id == G_MODE || id == G_SUB) && code == CBN_SELCHANGE) { gv_rebuild(); layout(); }
+        else if (id == G_APPLY) gv_apply();
         else if (id == F_FONT && code == CBN_SELCHANGE) font_select_font();
         else if (id == S_PLAY || id == S_COPY || id == S_DEL || id == S_APPLYOBJ || id == S_APPLYMISC) scene_command(id);
         return 0;
@@ -1144,6 +1241,12 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
                 } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
                     t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.g_list && sv_ok() && r < BmpSaveDoc::rows(gv_table())) {
+                    const auto tb = gv_table();
+                    const auto& fd = BmpSaveDoc::fields(tb);
+                    if (c == 0) t = std::to_wstring(r + (tb == BmpSaveDoc::Table::Squad ? 1 : 0));
+                    else if (c == 1) t = widen(S.sv->row_label(tb, r, gv_sub()));
+                    else if (size_t(c - 2) < fd.size()) t = std::to_wstring(S.sv->field(tb, r, size_t(c - 2), gv_sub()));
                 } else if (nm->hwndFrom == S.f_list && S.fnt && S.fnt->count() && r < size_t(BmpFontDoc::kGlyphs)) {
                     const int ch = BmpFontDoc::kFirst + int(r);
                     t = c == 0 ? widen(BmpFontDoc::char_label(ch)) : c == 1 ? std::to_wstring(ch) : std::to_wstring(S.fnt->width(font_index(), ch)) + (S.fnt->glyph_editable(font_index(), ch) ? L"" : L" (fest)");
@@ -1191,6 +1294,9 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                 } else if (nm->hwndFrom == S.b_list) {
                     S.b_sel = lv->iItem;
                     bilder_preview();
+                } else if (nm->hwndFrom == S.g_list) {
+                    S.g_sel = lv->iItem;
+                    gv_fill_edits();
                 } else if (nm->hwndFrom == S.f_list) {
                     S.f_ch = BmpFontDoc::kFirst + lv->iItem;
                     InvalidateRect(S.f_canvas, nullptr, TRUE);
@@ -1293,7 +1399,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -1358,6 +1464,20 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
     S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
     ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
+    // save game values
+    S.g_mode = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, G_MODE);
+    for (const wchar_t* t : {L"Manager (4)", L"Vereine (200)", L"Spieler (151)", L"Kader (25 Plätze)"}) SendMessageW(S.g_mode, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.g_mode, CB_SETCURSEL, 0, 0);
+    S.g_sub = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, G_SUB);
+    for (const wchar_t* t : {L"Kader Manager 1", L"Kader Manager 2", L"Kader Manager 3", L"Kader Manager 4", L"Transferliste"}) SendMessageW(S.g_sub, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.g_sub, CB_SETCURSEL, 0, 0);
+    S.g_list = make_list(G_LIST, {{L"Nr", 44}, {L"Name", 170}, {L"Wert 1", 100}, {L"Wert 2", 100}, {L"Wert 3", 100}, {L"Wert 4", 100}});
+    S.g_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, G_APPLY);
+    S.g_info = make(L"STATIC", L"", SS_LEFT, G_INFO);
+    for (int k = 0; k < 24; ++k) {
+        S.g_lbl[k] = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, G_LBL0 + k);
+        S.g_edit[k] = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, G_EDIT0 + k);
+    }
     // fonts
     S.fnt = std::make_unique<BmpFontDoc>(folder);
     S.fnt->load();
@@ -1425,6 +1545,20 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     if (S.sc->count()) select_row(S.s_list, 0);
     if (S.sn->count()) select_row(S.t_list, 0);
     font_select_font();
+    gv_rebuild();
+    {   // EDDI_BMP_SAVE=<file>: open this save game at start (used by the automated screenshots)
+        wchar_t path[MAX_PATH];
+        if (GetEnvironmentVariableW(L"EDDI_BMP_SAVE", path, MAX_PATH) > 0) {
+            auto doc = std::make_unique<BmpSaveDoc>(fs::path(path));
+            if (doc->load()) {
+                S.sv = std::move(doc);
+                SetWindowTextW(S.v_path, S.sv->file().wstring().c_str());
+                sv_info();
+                sv_rebuild();
+                gv_rebuild();
+            }
+        }
+    }
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (TranslateAcceleratorW(S.main, accel, &msg)) continue;

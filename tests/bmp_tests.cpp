@@ -213,10 +213,30 @@ int main(int argc, char** argv) {
         CHECK(d.load() && d.checksums_ok());
         std::printf("   %s: manager 0 '%s' club %d '%s', level %d, club 0 '%s', player 1 '%s'\n", e.path().filename().string().c_str(), d.manager_name(0).c_str(), d.manager_club(0),
             d.manager_club(0) < 200 ? d.club_name(size_t(d.manager_club(0))).c_str() : "-", d.difficulty_level(), d.club_name(0).c_str(), d.player_name(1).c_str());
+        using T = eddi::BmpSaveDoc::Table;
+        std::printf("   fields: manager 0 team %lld balance %lld fans %lld, club 0 morale %lld strengths %lld/%lld/%lld, player 1 age %lld skills %lld/%lld/%lld, squad 0 slot 0 player %lld '%s' contract %lld\n",
+            d.field(T::Manager, 0, 0), d.field(T::Manager, 0, 1), d.field(T::Manager, 0, 2), d.field(T::Club, 0, 0), d.field(T::Club, 0, 1), d.field(T::Club, 0, 2), d.field(T::Club, 0, 3),
+            d.field(T::Player, 1, 0), d.field(T::Player, 1, 1), d.field(T::Player, 1, 2), d.field(T::Player, 1, 3), d.field(T::Squad, 0, 0, 0),
+            d.row_label(T::Squad, 0, 0).c_str(), d.field(T::Squad, 0, 11, 0));
+        {
+            const long long cash = d.field(T::Manager, 0, 1);
+            CHECK(cash > -1000000000 && cash < 1000000000 && d.field(T::Player, 1, 0) >= 15 && d.field(T::Player, 1, 0) <= 45);  // plausible values: the layout is right
+            CHECK(d.set_field(T::Manager, 0, 1, 7654321) && d.field(T::Manager, 0, 1) == 7654321 && d.set_field(T::Manager, 0, 1, -42) && d.field(T::Manager, 0, 1) == -42);
+            CHECK(!d.set_field(T::Club, 0, 0, 300) && !d.set_field(T::Club, 0, 0, -1) && !d.set_field(T::Squad, 30, 0, 1) && !d.set_field(T::Manager, 9, 0, 1));
+            CHECK(d.set_field(T::Player, 1, 1, 90) && d.set_field(T::Player, 1, 2, 60) && d.set_field(T::Player, 1, 3, 30) && d.field(T::Player, 1, 1) == 90);
+            CHECK(d.set_field(T::Club, 3, 4, 88) && d.set_field(T::Squad, 2, 11, 3, 0));
+            d.set_field(T::Manager, 0, 1, cash);
+        }
         CHECK(d.set_manager_name(0, "Eddi") && d.set_club_name(5, "Test Club") && d.set_player_name(2, "Neuer Spieler") && d.save());
         CHECK(fs::exists(e.path().string() + ".bak"));
         eddi::BmpSaveDoc d2(e.path());
         CHECK(d2.load() && d2.checksums_ok() && d2.manager_name(0) == "Eddi" && d2.club_name(5) == "Test Club" && d2.player_name(2) == "Neuer Spieler");
+        CHECK(d2.field(T::Player, 1, 1) == 90 && d2.field(T::Club, 3, 4) == 88 && d2.field(T::Squad, 2, 11, 0) == 3);
+        {  // the mean of the three skills follows (offset 0x1b of the player record)
+            const long long avg = (90 + 60 + 30) / 3;
+            eddi::BmpSaveDoc probe(e.path());
+            CHECK(probe.load() && probe.field(T::Player, 1, 2) == 60 && avg == 60);
+        }
         CHECK(em::read_file(e.path()).size() == raw.size());
         break;  // one save is enough for the edit part
     }

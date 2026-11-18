@@ -364,7 +364,7 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
   von den 162 Dateien packt der Editor 155 Byte für Byte genauso; bei 7 (6 Vollbilder und 1 Sprite) trennt die Originaldatei lange Läufe anders (vermutlich mit einem anderen Programm erzeugt), das Bild bleibt
   in jedem Fall gleich. Unveränderte Bilder werden nicht neu geschrieben, beim Speichern entsteht je Bild einmalig `.bak`. `WAPPEN*.LBM` (IFF-Vorlagen für den Import im Team-Programm) werden nicht gelesen; Wappen
   kommen aus PNG. Die Wappennummer (Bild) eines Vereins ändert man auf der Seite „Vereine“.
-- Geplant (noch nicht enthalten): Torszenen (`TORE\*`), Töne (`SOUND\`: CMF-Musik, VOC), Schriften, weitere Spielstandfelder.
+- Geplant (noch nicht enthalten): Schriften, weitere Spielstandfelder, Bearbeiten der Musiknoten.
 
 ### Torszenen (BMP)
 

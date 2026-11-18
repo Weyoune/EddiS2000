@@ -13,8 +13,11 @@
 #include <vector>
 
 #include "editor/bmp_docs.hpp"
+#include "editor/bmp_pic_doc.hpp"
+#include "editor/wic_util.hpp"
 
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "comdlg32.lib")
 
@@ -28,6 +31,8 @@ enum {
     C_LEAGUE = 5010, C_LIST, C_NAME, C_S0, C_S1, C_S2, C_CREST, C_APPLY, C_L1, C_L2, C_L3, C_L4, C_L5,
     P_CLUB = 5030, P_LIST, P_NAME, P_APPLY, P_L1,
     V_OPEN = 5040, V_PATH, V_INFO, V_POOL, V_LIST, V_NAME, V_APPLY, V_L1,
+    B_LIST = 5050, B_PAL, B_VIEW, B_EXPORT, B_IMPORT, B_RESET, B_INFO,
+    W_LIST = 5060, W_CANVAS, W_SWATCH, W_IMPORT, W_RESET, W_INFO,
     IDM_SAVE = 5100, IDM_EXIT,
 };
 
@@ -78,11 +83,34 @@ struct State {
     std::unique_ptr<BmpSaveDoc> sv;
     HWND v_open{}, v_path{}, v_info{}, v_pool{}, v_list{}, v_name{}, v_apply{}, v_l1{};
     long v_sel = -1;
+    // pictures
+    std::unique_ptr<BmpPicDoc> pic;
+    HWND b_list{}, b_pal{}, b_view{}, b_export{}, b_import{}, b_reset{}, b_info{};
+    long b_sel = -1;
+    std::vector<uint8_t> b_bgra;
+    int bw = 0, bh = 0;
+    // crests (the 38 x 38 pictures of the German clubs)
+    HWND w_list{}, w_canvas{}, w_swatch{}, w_import{}, w_reset{}, w_info{};
+    long w_sel = -1;   // club
+    int w_col = 1;     // palette index to paint with
 };
 State S;
 
 void set_status(const std::string& s) { SetWindowTextW(S.status, widen(s).c_str()); }
-bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()); }
+bool any_dirty() { return (S.mana_ok && S.mana->dirty()) || (S.sv && S.sv->dirty()) || (S.pic && S.pic->dirty()); }
+
+std::wstring file_dialog(bool save, const wchar_t* filter, const wchar_t* defext, const std::wstring& name) {
+    wchar_t file[MAX_PATH];
+    wcsncpy_s(file, name.c_str(), _TRUNCATE);
+    OPENFILENAMEW o{sizeof o};
+    o.hwndOwner = S.main;
+    o.lpstrFilter = filter;
+    o.lpstrFile = file;
+    o.nMaxFile = MAX_PATH;
+    o.lpstrDefExt = defext;
+    o.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(file) : std::wstring();
+}
 
 void update_title() {
     std::wstring t = L"EddiS2000 - Bundesliga Manager Professional";
@@ -265,6 +293,189 @@ void sv_apply() {
     update_title();
 }
 
+// ---- pictures and crests -------------------------------------------------------------------------------------------
+
+void paint_bgra(HDC dc, const std::vector<uint8_t>& px, int w, int h, int zoom) {
+    if (px.empty()) return;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, 0, 0, w * zoom, h * zoom, 0, 0, w, h, px.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+}
+
+LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (S.bw > 0 && S.bh > 0) paint_bgra(dc, S.b_bgra, S.bw, S.bh, std::max(1, std::min(8, std::min(int(rc.right - 4) / S.bw, int(rc.bottom - 4) / S.bh))));
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void bilder_preview() {
+    S.b_bgra.clear();
+    S.bw = S.bh = 0;
+    const bool on = S.pic && S.b_sel >= 0 && size_t(S.b_sel) < S.pic->count() && S.pic->readable(size_t(S.b_sel));
+    if (on) {
+        const size_t i = size_t(S.b_sel);
+        S.bw = S.pic->width(i);
+        S.bh = S.pic->height(i);
+        S.b_bgra = S.pic->export_bgra(i);
+        const int id = S.pic->id(i);
+        std::wstring info = std::to_wstring(S.bw) + L" x " + std::to_wstring(S.bh) + L" Pixel, Paletten-Nr. 0 bis " + std::to_wstring(S.pic->max_index(i)) + (S.pic->changed(i) ? L" (geändert)" : L"");
+        if (!S.pic->is_cp(i) && id >= 200 && id <= 229) info += L"; Foto mit 16 Graustufen";
+        SetWindowTextW(S.b_info, info.c_str());
+    } else {
+        SetWindowTextW(S.b_info, S.pic ? widen(S.pic->status()).c_str() : L"");
+    }
+    for (HWND h : {S.b_export, S.b_import, S.b_reset}) EnableWindow(h, on);
+    InvalidateRect(S.b_view, nullptr, TRUE);
+}
+
+void bilder_command(int id) {
+    if (!S.pic || S.b_sel < 0 || size_t(S.b_sel) >= S.pic->count()) return;
+    const size_t i = size_t(S.b_sel);
+    if (id == B_EXPORT) {
+        std::wstring p = file_dialog(true, L"PNG-Bild (*.png)\0*.png\0", L"png", L"bild_" + std::to_wstring(S.pic->id(i)) + L".png");
+        if (!p.empty()) set_status(wic_save_png(p, S.pic->export_bgra(i), S.pic->width(i), S.pic->height(i)) ? "Bild gespeichert" : "Das Bild konnte nicht gespeichert werden");
+    } else if (id == B_IMPORT) {
+        std::wstring p = file_dialog(false, L"Bilder (*.png;*.bmp;*.gif;*.jpg)\0*.png;*.bmp;*.gif;*.jpg;*.jpeg\0", L"png", L"");
+        if (p.empty()) return;
+        std::vector<uint8_t> px;
+        int iw = 0, ih = 0;
+        if (!wic_load_image(p, px, iw, ih)) set_status("Die Bilddatei konnte nicht gelesen werden");
+        else set_status(S.pic->import_bgra(i, px.data(), iw, ih) ? S.pic->status() + " (noch nicht gespeichert)" : S.pic->status());
+    } else if (id == B_RESET) {
+        S.pic->reset(i);
+    }
+    bilder_preview();
+    ListView_RedrawItems(S.b_list, int(i), int(i));
+    InvalidateRect(S.w_canvas, nullptr, FALSE);
+    update_title();
+}
+
+constexpr int kCrestZoom = 8;
+
+// the picture of the crest of a club (index in the picture list), -1 if there is none
+int crest_pic(long club) {
+    if (!S.mana_ok || !S.pic || club < 0) return -1;
+    const int n = S.mana->crest(size_t(club));
+    return n < 0 ? -1 : S.pic->index_of_id(n);
+}
+
+LRESULT CALLBACK canvas_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        const int pi = crest_pic(S.w_sel);
+        if (pi >= 0 && S.pic->readable(size_t(pi))) paint_bgra(dc, S.pic->export_bgra(size_t(pi)), S.pic->width(size_t(pi)), S.pic->height(size_t(pi)), kCrestZoom);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || (m == WM_MOUSEMOVE && (w & (MK_LBUTTON | MK_RBUTTON)))) {
+        const int pi = crest_pic(S.w_sel);
+        if (pi < 0 || !S.pic->readable(size_t(pi))) return 0;
+        const int x = GET_X_LPARAM(l) / kCrestZoom, y = GET_Y_LPARAM(l) / kCrestZoom;
+        if (m == WM_RBUTTONDOWN) {
+            S.w_col = std::min(S.pic->pixel(size_t(pi), x, y), S.pic->max_index(size_t(pi)));
+            InvalidateRect(S.w_swatch, nullptr, FALSE);
+        } else if (S.pic->set_pixel(size_t(pi), x, y, S.w_col)) {
+            InvalidateRect(h, nullptr, FALSE);
+            update_title();
+        }
+        if (m == WM_LBUTTONDOWN) SetCapture(h);
+        return 0;
+    }
+    if (m == WM_LBUTTONUP) {
+        ReleaseCapture();
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+LRESULT CALLBACK swatch_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    constexpr int cell = 26;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        const int pi = crest_pic(S.w_sel) >= 0 ? crest_pic(S.w_sel) : (S.pic && S.pic->count() ? 0 : -1);
+        if (pi >= 0)
+            for (int c = 0; c < 32; ++c) {
+                const uint32_t col = S.pic->color(size_t(pi), c);
+                HBRUSH b = CreateSolidBrush(RGB((col >> 16) & 255, (col >> 8) & 255, col & 255));
+                RECT r{(c % 8) * cell, (c / 8) * cell, (c % 8) * cell + cell - 2, (c / 8) * cell + cell - 2};
+                FillRect(dc, &r, b);
+                DeleteObject(b);
+                if (c == S.w_col) {
+                    HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 0, 0));
+                    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                    Rectangle(dc, r.left, r.top, r.right, r.bottom);
+                    SelectObject(dc, op);
+                    SelectObject(dc, ob);
+                    DeleteObject(pen);
+                }
+            }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONDOWN) {
+        const int c = (GET_Y_LPARAM(l) / cell) * 8 + GET_X_LPARAM(l) / cell;
+        if (c >= 0 && c < 32) {
+            S.w_col = c;
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+void wappen_select() {
+    const int pi = crest_pic(S.w_sel);
+    std::wstring info;
+    if (pi >= 0) info = L"Wappen " + std::to_wstring(S.pic->id(size_t(pi))) + L": " + std::to_wstring(S.pic->width(size_t(pi))) + L" x " + std::to_wstring(S.pic->height(size_t(pi))) + L" Pixel. Klick = malen, Rechtsklick = Farbe aufnehmen.";
+    else if (S.w_sel >= 0) info = L"Zu diesem Verein gibt es kein Wappenbild (PIC\\<Nr>.VGA fehlt).";
+    SetWindowTextW(S.w_info, info.c_str());
+    for (HWND h : {S.w_import, S.w_reset}) EnableWindow(h, pi >= 0);
+    InvalidateRect(S.w_canvas, nullptr, TRUE);
+    InvalidateRect(S.w_swatch, nullptr, TRUE);
+}
+
+void wappen_command(int id) {
+    const int pi = crest_pic(S.w_sel);
+    if (pi < 0) return;
+    if (id == W_IMPORT) {
+        std::wstring p = file_dialog(false, L"Bilder (*.png;*.bmp;*.gif;*.jpg)\0*.png;*.bmp;*.gif;*.jpg;*.jpeg\0", L"png", L"");
+        if (p.empty()) return;
+        std::vector<uint8_t> px;
+        int iw = 0, ih = 0;
+        if (!wic_load_image(p, px, iw, ih)) set_status("Die Bilddatei konnte nicht gelesen werden");
+        else set_status(S.pic->import_bgra(size_t(pi), px.data(), iw, ih) ? S.pic->status() + " (noch nicht gespeichert)" : S.pic->status());
+    } else if (id == W_RESET) {
+        S.pic->reset(size_t(pi));
+    }
+    InvalidateRect(S.w_canvas, nullptr, FALSE);
+    bilder_preview();
+    update_title();
+}
+
 // ---- window ------------------------------------------------------------------------------------------------------
 
 void show_page(int page) {
@@ -274,6 +485,8 @@ void show_page(int page) {
     vis({S.c_league, S.c_list, S.c_name, S.c_s[0], S.c_s[1], S.c_s[2], S.c_crest, S.c_apply, S.c_l[0], S.c_l[1], S.c_l[2], S.c_l[3], S.c_l[4]}, page == 0);
     vis({S.p_club, S.p_list, S.p_name, S.p_apply, S.p_l1}, page == 1);
     vis({S.v_open, S.v_path, S.v_info, S.v_pool, S.v_list, S.v_name, S.v_apply, S.v_l1}, page == 2);
+    vis({S.b_list, S.b_pal, S.b_view, S.b_export, S.b_import, S.b_reset, S.b_info}, page == 3);
+    vis({S.w_list, S.w_canvas, S.w_swatch, S.w_import, S.w_reset, S.w_info}, page == 4);
 }
 
 void layout() {
@@ -306,6 +519,21 @@ void layout() {
         MoveWindow(S.p_l1, 8, y + 3, 50, 18, TRUE);
         MoveWindow(S.p_name, 60, y, 320, 22, TRUE);
         MoveWindow(S.p_apply, 392, y - 2, 110, 26, TRUE);
+    } else if (page == 3) {
+        MoveWindow(S.b_list, 4, top, 250, ah, TRUE);
+        MoveWindow(S.b_pal, 264, top, 150, 200, TRUE);
+        MoveWindow(S.b_export, 424, top - 1, 170, 26, TRUE);
+        MoveWindow(S.b_import, 600, top - 1, 170, 26, TRUE);
+        MoveWindow(S.b_reset, 776, top - 1, 110, 26, TRUE);
+        MoveWindow(S.b_info, 264, top + 30, W - 270, 20, TRUE);
+        MoveWindow(S.b_view, 264, top + 56, W - 270, std::max(100, ah - 56), TRUE);
+    } else if (page == 4) {
+        MoveWindow(S.w_list, 4, top, 360, ah, TRUE);
+        MoveWindow(S.w_canvas, 374, top, 38 * kCrestZoom + 2, 38 * kCrestZoom + 2, TRUE);
+        MoveWindow(S.w_swatch, 374 + 38 * kCrestZoom + 20, top, 8 * 26, 4 * 26, TRUE);
+        MoveWindow(S.w_import, 374 + 38 * kCrestZoom + 20, top + 120, 190, 26, TRUE);
+        MoveWindow(S.w_reset, 374 + 38 * kCrestZoom + 20, top + 152, 190, 26, TRUE);
+        MoveWindow(S.w_info, 374, top + 38 * kCrestZoom + 12, W - 380, 40, TRUE);
     } else {
         MoveWindow(S.v_open, 4, top, 170, 26, TRUE);
         MoveWindow(S.v_path, 184, top + 4, W - 192, 20, TRUE);
@@ -329,6 +557,10 @@ bool save_all() {
     if (S.sv && S.sv->dirty()) {
         ok = S.sv->save() && ok;
         msg += S.sv->status() + "  ";
+    }
+    if (S.pic && S.pic->dirty()) {
+        ok = S.pic->save() && ok;
+        msg += S.pic->status() + "  ";
     }
     set_status(msg.empty() ? "Nichts zu speichern" : msg);
     update_title();
@@ -359,6 +591,13 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == V_OPEN) sv_open();
         else if (id == V_APPLY) sv_apply();
         else if (id == V_POOL && code == CBN_SELCHANGE) sv_rebuild();
+        else if (id == B_PAL && code == CBN_SELCHANGE) {
+            S.pic->set_palette(int(SendMessageW(S.b_pal, CB_GETCURSEL, 0, 0)));
+            bilder_preview();
+            InvalidateRect(S.w_canvas, nullptr, TRUE);
+            InvalidateRect(S.w_swatch, nullptr, TRUE);
+        } else if (id >= B_EXPORT && id <= B_RESET) bilder_command(id);
+        else if (id == W_IMPORT || id == W_RESET) wappen_command(id);
         return 0;
     }
     case WM_NOTIFY: {
@@ -384,6 +623,10 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     }
                 } else if (nm->hwndFrom == S.p_list && S.mana_ok && r < BmpManaDoc::kSlots) {
                     t = c == 0 ? std::to_wstring(r + 1) : widen(S.mana->player_name(players_club(), r));
+                } else if (nm->hwndFrom == S.b_list && S.pic && r < S.pic->count()) {
+                    t = c == 0 ? std::to_wstring(S.pic->id(r)) + (S.pic->changed(r) ? L" *" : L"") : c == 1 ? (S.pic->is_cp(r) ? L"Bildschirm" : L"Bild") : std::to_wstring(S.pic->width(r)) + L" x " + std::to_wstring(S.pic->height(r));
+                } else if (nm->hwndFrom == S.w_list && S.mana_ok && r < BmpManaDoc::kGerman) {
+                    t = c == 0 ? std::to_wstring(r) : c == 1 ? widen(S.mana->club_name(r)) : std::to_wstring(S.mana->crest(r));
                 } else if (nm->hwndFrom == S.v_list && sv_ok() && r < sv_count()) {
                     t = c == 0 ? std::to_wstring(r) : widen(sv_name(r));
                     if (c == 2 && sv_pool() == 0) {
@@ -407,6 +650,12 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     SetWindowTextW(S.p_name, widen(S.mana->player_name(players_club(), size_t(S.p_sel))).c_str());
                     EnableWindow(S.p_name, true);
                     EnableWindow(S.p_apply, true);
+                } else if (nm->hwndFrom == S.b_list) {
+                    S.b_sel = lv->iItem;
+                    bilder_preview();
+                } else if (nm->hwndFrom == S.w_list) {
+                    S.w_sel = lv->iItem;
+                    wappen_select();
                 } else if (nm->hwndFrom == S.v_list && sv_ok()) {
                     S.v_sel = lv->iItem;
                     SetWindowTextW(S.v_name, widen(sv_name(size_t(S.v_sel))).c_str());
@@ -453,6 +702,17 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     wc.lpszClassName = L"EddiBmpMain";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = view_proc;
+    wc.lpszClassName = L"EddiBmpView";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = canvas_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
+    wc.lpszClassName = L"EddiBmpCanvas";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = swatch_proc;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"EddiBmpSwatch";
+    RegisterClassExW(&wc);
 
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
     AppendMenuW(file, MF_STRING, IDM_SAVE, L"&Speichern\tCtrl+S");
@@ -465,7 +725,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 10, 10, S.main, HMENU(INT_PTR(IDC_TAB)), inst, nullptr);
     SendMessageW(S.tab, WM_SETFONT, WPARAM(S.font), TRUE);
     int n = 0;
-    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand"}) {
+    for (const wchar_t* t : {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen"}) {
         TCITEMW it{};
         it.mask = TCIF_TEXT;
         it.pszText = const_cast<wchar_t*>(t);
@@ -509,6 +769,27 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     S.v_l1 = make(L"STATIC", L"Name", SS_LEFT, V_L1);
     S.v_name = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, V_NAME);
     S.v_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, V_APPLY);
+    // pictures
+    S.pic = std::make_unique<BmpPicDoc>(folder);
+    S.pic->load();
+    S.b_list = make_list(B_LIST, {{L"Nr", 70}, {L"Art", 90}, {L"Größe", 80}});
+    S.b_pal = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, B_PAL);
+    for (const wchar_t* t : {L"Palette 1", L"Palette 2", L"Palette 3"}) SendMessageW(S.b_pal, CB_ADDSTRING, 0, LPARAM(t));
+    SendMessageW(S.b_pal, CB_SETCURSEL, 0, 0);
+    S.b_view = make(L"EddiBmpView", L"", WS_BORDER, B_VIEW);
+    S.b_export = make(L"BUTTON", L"Als PNG speichern…", BS_PUSHBUTTON | WS_TABSTOP, B_EXPORT);
+    S.b_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, B_IMPORT);
+    S.b_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, B_RESET);
+    S.b_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, B_INFO);
+    ListView_SetItemCountEx(S.b_list, int(S.pic->count()), 0);
+    // crests
+    S.w_list = make_list(W_LIST, {{L"Nr", 50}, {L"Verein", 240}, {L"Wappen", 60}});
+    S.w_canvas = make(L"EddiBmpCanvas", L"", WS_BORDER, W_CANVAS);
+    S.w_swatch = make(L"EddiBmpSwatch", L"", WS_BORDER, W_SWATCH);
+    S.w_import = make(L"BUTTON", L"Wappen aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, W_IMPORT);
+    S.w_reset = make(L"BUTTON", L"Wappen auf Original", BS_PUSHBUTTON | WS_TABSTOP, W_RESET);
+    S.w_info = make(L"STATIC", L"", SS_LEFT, W_INFO);
+    ListView_SetItemCountEx(S.w_list, S.mana_ok ? int(BmpManaDoc::kGerman) : 0, 0);
     sv_info();
     sv_enable(false);
     clubs_rebuild();
@@ -521,6 +802,8 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     set_status(S.mana_ok ? S.mana->status() : "MANA.DAT konnte nicht gelesen werden: " + S.mana->status());
     ShowWindow(S.main, show_cmd);
     if (S.mana_ok) select_row(S.c_list, 0);
+    if (S.pic->count()) select_row(S.b_list, 0);
+    if (S.mana_ok) select_row(S.w_list, 0);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (TranslateAcceleratorW(S.main, accel, &msg)) continue;

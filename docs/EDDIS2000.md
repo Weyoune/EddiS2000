@@ -350,6 +350,9 @@ Dateien (BMP 2025-26 aus der Sammler-Box) geprüft.
 | Vereine | `MANA.DAT` | 200 Vereine (Name bis 22 Zeichen, Stärke Abwehr/Mittelfeld/Angriff, Wappennummer der 64 deutschen); Filter nach Liga (1. und 2. Bundesliga, Amateure, Ausland) |
 | Spieler | `MANA.DAT` | 20 Spielernamen (bis 25 Zeichen) je deutschem Verein |
 | Spielstand | `*.MAN` | Spielstand öffnen (Dialog): Namen der Manager (4), der Vereine (200) und der Spieler (151) im Spielstand; Spielstand-Nr., Stufe, Prüfsumme |
+| Bilder | `PIC*.VGA`, `PIC*.CP`, `PIC| Spielstand | `*.MAN` | Spielstand öffnen (Dialog): Namen der Manager (4), der Vereine (200) und der Spieler (151) im Spielstand; Spielstand-Nr., Stufe, Prüfsumme |
+.PAL` | Alle 162 Bilder: 154 Sprites (Wappen, Stadien, Symbole, Fotos) und 8 Vollbilder (320 x 240). Anzeige mit einer der 3 Paletten, als PNG speichern, aus PNG ersetzen (auf Größe und Palettenfarben gebracht), "Auf Original" |
+| Wappen | `PIC80..143.VGA`, `MANA.DAT` | Die 64 deutschen Vereine mit ihrem Wappen (38 x 38): Malen mit den 32 Spielfarben (Klick = malen, Rechtsklick = Farbe aufnehmen), aus PNG ersetzen, auf Original. Die Wappennummer ändert man auf der Seite „Vereine“ |
 
 - `MANA.DAT` (38864 Byte) ist unverschlüsselt und wird byte-genau zurückgeschrieben; Namen im Zeichensatz des Spiels (Großbuchstaben, ä ö ü ß). Neue Namen füllen das Feld mit Nullen auf.
   Das Team-Programm `TEAMED.EXE` des Spiels berechnet die Stärken der Vereine 0 bis 63 beim Speichern neu; hier werden die Werte so übernommen, wie man sie eingibt.

@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "editor/bmp_docs.hpp"
+#include "formats/bmp_pic.hpp"
 
 namespace fs = std::filesystem;
 static int failures = 0;
@@ -39,6 +40,35 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < orig.size(); ++i) diff += orig[i] != after[i];
     CHECK(after.size() == orig.size() && diff > 0 && diff < 80);
 
+    // pictures: every VGA and CP file decodes and the game's packer reproduces it byte for byte
+    {
+        const fs::path pic = fs::path(argv[1]) / "PIC";
+        size_t files = 0, identical = 0, bad = 0;
+        if (fs::is_directory(pic))
+            for (auto& e : fs::directory_iterator(pic)) {
+                std::string ext = e.path().extension().string();
+                if (ext != ".VGA" && ext != ".CP") continue;
+                ++files;
+                try {
+                    auto raw = em::read_file(e.path());
+                    auto p = bmp::decode_picture(raw);
+                    auto out = bmp::encode_picture(p);
+                    // the packed bytes of files that were re-saved by other tools (a few sprites and the .CP screens) may split runs differently:
+                    // the picture itself must always survive, and most files are reproduced byte for byte
+                    CHECK(bmp::decode_picture(out).pixels == p.pixels);
+                    if (out == raw) ++identical;
+                } catch (const std::exception& ex) {
+                    ++bad;
+                    std::printf("   %s: %s\n", e.path().filename().string().c_str(), ex.what());
+                }
+            }
+        std::printf("   pictures: %zu files, %zu re-encode byte-identically, %zu unreadable\n", files, identical, bad);
+        CHECK(files == 0 || (bad == 0 && identical * 100 >= files * 90));  // about 95 % are reproduced byte for byte
+        if (fs::exists(pic / "1.PAL")) {
+            auto pal = bmp::decode_pal(em::read_file(pic / "1.PAL"));
+            CHECK(pal.color[0][0] == 0 && pal.color[0][1] != 0);
+        }
+    }
     // saves
     size_t saves = 0;
     for (auto& e : fs::directory_iterator(tmp)) {

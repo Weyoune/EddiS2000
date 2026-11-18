@@ -68,7 +68,8 @@ if(IS_DIRECTORY "${EM_DATA}")
     add_test(NAME formats_original COMMAND em_format_tests "${EM_DATA}")
 endif()
 
-# Windows front end: native Win32 with Common Controls 6
+# Windows front end: native Win32 with Common Controls 6. eddis2000.exe also contains the former em_editor
+# (win_main.cpp with wWinMain renamed), so there is no separate em_editor target any more.
 if(WIN32)
     add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
     target_compile_definitions(eddis2000 PRIVATE UNICODE _UNICODE)
@@ -76,12 +77,6 @@ if(WIN32)
     set_source_files_properties(src/editor/win_main.cpp PROPERTIES COMPILE_DEFINITIONS "wWinMain=em_editor_main")
     target_link_libraries(eddis2000 PRIVATE eddi_bmh em_editor_lib)
     install(TARGETS eddis2000 RUNTIME DESTINATION .)
-endif()
-if(WIN32)
-    add_executable(em_editor WIN32 src/editor/win_main.cpp src/editor/em_editor.manifest)
-    target_compile_definitions(em_editor PRIVATE UNICODE _UNICODE)
-    target_link_libraries(em_editor PRIVATE em_editor_lib)
-    install(TARGETS em_editor RUNTIME DESTINATION .)
 endif()
 install(FILES README.md LICENSE DESTINATION .)
 install(DIRECTORY docs DESTINATION .)

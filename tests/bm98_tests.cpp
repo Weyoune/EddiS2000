@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the BM97/BM98 database editor against the real game folder (argument: folder with DATEN\M3D.MAN).
 #include <cstdio>
+#include <algorithm>
 #include <filesystem>
 #include <set>
 
 #include "editor/bm98_db_doc.hpp"
 #include "editor/bm98_gfx_doc.hpp"
+#include "editor/bm98_all_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/bmh_text_doc.hpp"
@@ -161,6 +163,34 @@ int main(int argc, char** argv) {
         CHECK(fs::exists(w / "MANAGER" / (pd.name(0) + ".bak")));
         eddi::Bm98PcxDoc pe(w);
         CHECK(pe.load() && pe.export_bgra(0) == pd.export_bgra(0) && pe.width(0) == pd.width(0));
+        fs::remove_all(w);
+    }
+    // icon sheets (FASTGFX): uncompressed ALLF, edit one frame, header and size stay
+    if (fs::is_directory(fs::path(argv[1]) / "FASTGFX")) {
+        fs::path w = fs::temp_directory_path() / "eddi_bm98_all";
+        fs::remove_all(w);
+        fs::create_directories(w / "FASTGFX");
+        size_t n = 0;
+        for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "FASTGFX"))
+            if (e.is_regular_file() && e.path().extension() != ".1ST" && n < 6) {
+                fs::copy_file(e.path(), w / "FASTGFX" / e.path().filename());
+                ++n;
+            }
+        eddi::Bm98AllDoc ad(w);
+        CHECK(ad.load() && ad.count() > 0 && !ad.dirty());
+        CHECK(ad.save() && !fs::exists(w / "FASTGFX" / (ad.name(0) + ".bak")));
+        const auto before = em::read_file(w / "FASTGFX" / ad.name(0));
+        auto px = ad.export_bgra(0, 0);
+        CHECK(px.size() == size_t(ad.width(0)) * size_t(ad.height(0)) * 4 && ad.frames(0) >= 1);
+        std::vector<uint8_t> red(8 * 8 * 4, 0);
+        for (size_t k = 0; k < red.size(); k += 4) red[k + 2] = 255, red[k + 3] = 255;
+        CHECK(ad.import_bgra(0, 0, red.data(), 8, 8) && ad.dirty() && ad.changed(0));
+        CHECK(ad.save() && !ad.dirty() && fs::exists(w / "FASTGFX" / (ad.name(0) + ".bak")));
+        const auto after = em::read_file(w / "FASTGFX" / ad.name(0));
+        CHECK(after.size() == before.size() && std::equal(before.begin(), before.begin() + 72, after.begin()) && std::equal(before.end() - 8, before.end(), after.end() - 8));
+        eddi::Bm98AllDoc ae(w);
+        CHECK(ae.load() && ae.export_bgra(0, 0) == ad.export_bgra(0, 0) && ae.export_bgra(0, 0)[2] == 255);
+        std::printf("   fastgfx: %zu sheets, first %s %d x %d, %zu frames\n", ae.count(), ae.name(0).c_str(), ae.width(0), ae.height(0), ae.frames(0));
         fs::remove_all(w);
     }
     // WAV sounds: scan, header info, replace with .bak

@@ -116,6 +116,7 @@ bool BmhImageDoc::open(const std::string& rel) {
         status_ = std::string(rel) + ": " + e.what();
         return false;
     }
+    cache_ok_ = false;
     rel_ = rel;
     image_ = file_.image;
     undo_.clear();
@@ -173,7 +174,19 @@ bool BmhImageDoc::uses_embedded_palette() const {
     return rel_.rfind("KB/", 0) == 0 && ((n >= 40 && n <= 46) || n == 48 || n == 47);
 }
 
-std::array<uint8_t, 3> BmhImageDoc::color8(int index) const {
+const std::array<std::array<uint8_t, 3>, 256>& BmhImageDoc::palette8() const {
+    if (cache_ok_ && cache_rev_ == standard_->revision() && cache_rel_ == rel_ && cache_src_ == source_) return cache_;
+    for (int i = 0; i < 256; ++i) cache_[size_t(i)] = color8_uncached(i);
+    cache_ok_ = true;
+    cache_rev_ = standard_->revision();
+    cache_rel_ = rel_;
+    cache_src_ = source_;
+    return cache_;
+}
+
+std::array<uint8_t, 3> BmhImageDoc::color8(int index) const { return palette8()[size_t(index) & 255]; }
+
+std::array<uint8_t, 3> BmhImageDoc::color8_uncached(int index) const {
     std::array<uint8_t, 768> pal{};
     bool have = false;
     int n = rel_.rfind("KB/", 0) == 0 ? std::atoi(rel_.c_str() + 3) : -1;

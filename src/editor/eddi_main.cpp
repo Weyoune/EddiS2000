@@ -20,6 +20,7 @@
 #include "core/game_module.hpp"
 #include "editor/bmh_db_doc.hpp"
 #include "editor/bmh_save_doc.hpp"
+#include "editor/eddi_assets.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -34,6 +35,7 @@ namespace fs = std::filesystem;
 using eddi::BmhDbDoc;
 using eddi::BmhSaveDoc;
 using eddi::PlayerValues;
+namespace ui = eddi::ui;
 
 namespace {
 
@@ -144,7 +146,7 @@ std::wstring get_text(HWND e) {
     return s;
 }
 
-bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()); }
+bool any_dirty() { return (g->db && g->db->dirty()) || (g->save && g->save->dirty()) || ui::assets_dirty(); }
 
 void update_title() {
     std::wstring t = L"EddiS2000 - " + widen(g->game.name);
@@ -438,6 +440,7 @@ void show_page_controls(int page) {
     show(g->sg_labels, page == 2);
     show({g->n_src, g->n_kind, g->n_list, g->n_name, g->n_apply}, page == 3);
     show(g->n_labels, page == 3);
+    ui::assets_show(page >= 4 ? page - 4 : -1);
 }
 
 void layout() {
@@ -481,6 +484,8 @@ void layout() {
         MoveWindow(g->n_labels[0], 8, y + 3, 50, 18, TRUE);
         MoveWindow(g->n_name, 60, y, 300, 22, TRUE);
         MoveWindow(g->n_apply, 380, y - 2, 110, 26, TRUE);
+    } else if (page >= 4) {
+        ui::assets_layout(ui::AssetPage(page - 4), 4, top, W - 8, H - sh - top - 4);
     }
 }
 
@@ -615,6 +620,7 @@ std::wstring dispinfo_text(HWND from, int row, int col) {
 bool save_now() {
     std::string msg;
     bool ok = true;
+    if (ui::assets_dirty()) ok = ui::assets_save(msg) && ok;
     if (g->db && g->db->dirty()) {
         auto dup = g->db->duplicate_player_names();
         if (!dup.empty()) {
@@ -652,6 +658,7 @@ void revert_all() {
     fill_club_edit();
     if (g->save) g->save->revert();
     reload_save_ui();
+    ui::assets_revert();
     update_title();
     set_status("Änderungen verworfen");
 }
@@ -661,6 +668,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE: if (g && g->tab) layout(); return 0;
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
+        if (ui::assets_command(id, code)) return 0;
         if (id == IDM_SAVE) save_now();
         else if (id == IDM_REVERT) revert_all();
         else if (id == IDM_EXIT) SendMessageW(h, WM_CLOSE, 0, 0);
@@ -690,6 +698,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
+        { LRESULT res = 0; if (ui::assets_notify(nm, l, res)) return res; }
         if (nm->idFrom == IDC_TAB && nm->code == TCN_SELCHANGE) { switch_page(); return 0; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
@@ -808,6 +817,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
 
     g->main = CreateWindowExW(0, wc.lpszClassName, L"EddiS2000", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 760, nullptr, bar, inst, nullptr);
     create_controls();
+    {
+        ui::AssetHost host;
+        host.inst = inst;
+        host.main = g->main;
+        host.font = g->font;
+        host.folder = g->game.folder;
+        host.status = [](const std::string& s) { set_status(s); };
+        host.changed = [] { update_title(); };
+        ui::assets_init(host);
+    }
     if (!save_arg.empty()) open_save(save_arg);
     ACCEL acc[] = {{FVIRTKEY | FCONTROL, 'S', IDM_SAVE}};
     HACCEL accel = CreateAcceleratorTableW(acc, 1);

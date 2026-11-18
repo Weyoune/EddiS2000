@@ -65,7 +65,8 @@ public:
     // Palette: embedded palettes and the rule of the original (KB40-46,48 use KB128's, KB47 KB131's)
     void set_palette_source(PaletteSource s) { source_ = s; revision_++; }
     PaletteSource palette_source() const { return source_; }
-    std::array<uint8_t, 3> color8(int index) const;  // RGB for display
+    std::array<uint8_t, 3> color8(int index) const;  // RGB for display (cached)
+    const std::array<std::array<uint8_t, 3>, 256>& palette8() const;
     bool uses_embedded_palette() const;
 
     // Editing. A stroke is one undo step: begin_stroke(), then any number of draw calls.
@@ -97,7 +98,13 @@ private:
     unsigned revision_ = 0;
     std::string status_;
     PaletteSource source_ = PaletteSource::Auto;
+    mutable std::array<std::array<uint8_t, 3>, 256> cache_{};
+    mutable bool cache_ok_ = false;
+    mutable unsigned cache_rev_ = 0;
+    mutable std::string cache_rel_;
+    mutable PaletteSource cache_src_ = PaletteSource::Auto;
 
+    std::array<uint8_t, 3> color8_uncached(int index) const;
     bool read_palette_of(const std::string& rel, std::array<uint8_t, 768>& out) const;
     void touch() { dirty_ = true; revision_++; }
 };

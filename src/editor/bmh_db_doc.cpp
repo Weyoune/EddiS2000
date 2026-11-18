@@ -199,3 +199,28 @@ std::vector<std::string> BmhDbDoc::duplicate_player_names() const {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+std::string BmhDbDoc::name(NameKind k, size_t i) const {
+    auto v = split_names(db_.pools[pool_of(k)]);
+    return i < v.size() ? em::iso646de_to_utf8(v[i].c_str()) : std::string();
+}
+
+bool BmhDbDoc::set_name(NameKind k, size_t i, const std::string& utf8) {
+    std::string iso, why;
+    try {
+        iso = em::utf8_to_iso646de(utf8);
+    } catch (const std::exception&) {
+        return fail("Zeichen im Namen sind im Original nicht darstellbar");
+    }
+    bmh::Bytes pool = db_.pools[pool_of(k)];
+    if (!set_sequential_name(pool, i, iso, why)) return fail(why);
+    if (pool == db_.pools[pool_of(k)]) return true;
+    db_.pools[pool_of(k)] = std::move(pool);
+    (k == NameKind::Referee ? db_.referees : db_.stadiums) = split_names(db_.pools[pool_of(k)]);
+    touch();
+    return true;
+}
+
+} // namespace eddi

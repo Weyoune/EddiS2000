@@ -48,6 +48,18 @@ public:
     bool set_player(size_t id, const PlayerValues& v);
     int club_of(size_t id) const { return owners_.at(id); }
     std::vector<size_t> players_of(int club) const;
+    // Exchange two players between two league clubs (squad rows keep their flag bits). Clubs of human
+    // managers are refused: their line-ups and tactics refer to the players.
+    bool swap_players(size_t a, size_t b);
+    bool club_is_human(int club) const;
+    // Front-end entry: a swap partner is required in a savegame (a plain move would change squad sizes)
+    bool exchange(size_t id, long swap) {
+        if (swap < 0) return fail("Im Savegame nur Tausch zweier Spieler: Nummer des Tauschpartners eintragen");
+        return swap_players(id, size_t(swap));
+    }
+    size_t name_count(NameKind k) const { return split_names(save_.pools[k == NameKind::Referee ? 2 : 3]).size(); }
+    std::string name(NameKind k, size_t i) const;
+    bool set_name(NameKind k, size_t i, const std::string& utf8);
     int strength(size_t id) const { return player_strength(player(id)); }
 
 private:

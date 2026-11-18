@@ -70,6 +70,23 @@ static void test_one(const fs::path& src) {
     CHECK(re.manager_name(0) == "EDDI TESTER");
     auto w = re.player(id);
     CHECK(w.name == "NEUER NAME" && w.technique == 99 && w.condition == 98);
+    // names of referees and stadiums, swap of two players between AI clubs
+    {
+        eddi::BmhSaveDoc n(f);
+        CHECK(n.load());
+        CHECK(n.set_name(eddi::NameKind::Stadium, 1, "TEST ARENA"));
+        int human = n.manager_club(0);
+        int c1 = -1, c2 = -1;
+        for (int c = 0; c < 138 && c2 < 0; ++c)
+            if (!n.club_is_human(c) && !n.players_of(c).empty()) (c1 < 0 ? c1 : c2) = c;
+        size_t pa = n.players_of(c1).front(), pb = n.players_of(c2).front();
+        CHECK(n.swap_players(pa, pb) && n.club_of(pa) == c2 && n.club_of(pb) == c1);
+        if (human >= 0) CHECK(!n.swap_players(n.players_of(human).front(), pb));
+        CHECK(n.save());
+        eddi::BmhSaveDoc m(f);
+        CHECK(m.load() && m.name(eddi::NameKind::Stadium, 1) == "TEST ARENA" && m.club_of(pa) == c2 && m.club_of(pb) == c1);
+        CHECK(m.balance(0) == old_balance + 1000000);
+    }
     // nothing else changed: a second player is identical to the original file's
     eddi::BmhSaveDoc base(src);
     CHECK(base.load());

@@ -6,10 +6,13 @@
 #include <array>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "formats/binary.hpp"
 
 namespace eddi {
+
+enum class NameKind { Referee, Stadium };
 
 struct PlayerValues {
     std::string name;       // UTF-8; stored as ISO 646-DE
@@ -69,5 +72,10 @@ inline int player_strength(const PlayerValues& v) {
 // Append `iso` to a name pool and point the u16 offset of entry `index` at it (the game follows
 // offsets only; the old text stays as unused bytes). Returns false and sets `why` if not possible.
 bool rename_in_pool(em::Bytes& pool, uint8_t* offsets, size_t index, const std::string& iso, std::string& why);
+
+// Referee and stadium names have no offset table: they are read in order, each ended by a zero byte.
+// These helpers read and replace entry `index` by rebuilding the pool.
+std::vector<std::string> split_names(const em::Bytes& pool);
+bool set_sequential_name(em::Bytes& pool, size_t index, const std::string& iso, std::string& why);
 
 } // namespace eddi

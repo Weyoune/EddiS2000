@@ -46,7 +46,13 @@ public:
     bool move_player(size_t id, int to_club, int swap_with = -1);
 
     static constexpr int kMinSquad = 11;
+    static int pool_of(NameKind k) { return k == NameKind::Referee ? 2 : 3; }
     int strength(size_t id) const;  // "STÄ" 0..99 as shown by the game
+
+    // Referees (pool 2) and stadiums (pool 3): names only, read in order by the game
+    size_t name_count(NameKind k) const { return split_names(db_.pools[pool_of(k)]).size(); }
+    std::string name(NameKind k, size_t i) const;
+    bool set_name(NameKind k, size_t i, const std::string& utf8);
 
     const bmh::Database& database() const { return db_; }
     std::vector<std::string> duplicate_player_names() const;

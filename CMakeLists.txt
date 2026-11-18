@@ -70,9 +70,11 @@ endif()
 
 # Windows front end: native Win32 with Common Controls 6
 if(WIN32)
-    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/em_editor.manifest)
+    add_executable(eddis2000 WIN32 src/editor/eddi_main.cpp src/editor/win_main.cpp src/editor/em_editor.manifest)
     target_compile_definitions(eddis2000 PRIVATE UNICODE _UNICODE)
-    target_link_libraries(eddis2000 PRIVATE eddi_bmh)
+    # The Eishockey Manager pages live in win_main.cpp; its entry point is renamed and called by eddi_main.cpp
+    set_source_files_properties(src/editor/win_main.cpp PROPERTIES COMPILE_DEFINITIONS "wWinMain=em_editor_main")
+    target_link_libraries(eddis2000 PRIVATE eddi_bmh em_editor_lib)
     install(TARGETS eddis2000 RUNTIME DESTINATION .)
 endif()
 if(WIN32)

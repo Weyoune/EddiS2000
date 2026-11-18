@@ -172,3 +172,62 @@ std::vector<size_t> BmhSaveDoc::players_of(int club) const {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+bool BmhSaveDoc::club_is_human(int club) const {
+    for (int m = 0; m < manager_count(); ++m)
+        if (manager_club(m) == club) return true;
+    return false;
+}
+
+bool BmhSaveDoc::swap_players(size_t a, size_t b) {
+    if (a >= count_players_ || b >= count_players_ || a == b) return fail("Ungültige Spielerwahl");
+    int ca = club_of(a), cb = club_of(b);
+    if (ca == kNoClub || cb == kNoClub || ca == cb) return fail("Tausch nur zwischen zwei verschiedenen Ligavereinen möglich");
+    if (club_is_human(ca) || club_is_human(cb)) return fail("Vereine von menschlichen Managern werden nicht getauscht (Aufstellungen verweisen auf die Spieler)");
+    uint8_t* sq = save_.data(0xbb128);
+    auto find = [&](int team, size_t pid) -> long {
+        for (size_t r = 0; r < rows(team); ++r) {
+            size_t at = (first_row(team) + r) * 2;
+            if (size_t((sq[at] | sq[at + 1] << 8) & 4095) == pid) return long(at);
+        }
+        return -1;
+    };
+    long pa = find(ca, a), pb = find(cb, b);
+    if (pa < 0 || pb < 0) return fail("Spieler nicht im Kader gefunden");
+    uint16_t va = uint16_t(sq[pa] | sq[pa + 1] << 8), vb = uint16_t(sq[pb] | sq[pb + 1] << 8);
+    uint16_t na = uint16_t((va & 0xF000) | (vb & 4095)), nb = uint16_t((vb & 0xF000) | (va & 4095));
+    sq[pa] = uint8_t(na), sq[pa + 1] = uint8_t(na >> 8);
+    sq[pb] = uint8_t(nb), sq[pb + 1] = uint8_t(nb >> 8);
+    refresh_owners();
+    touch();
+    return true;
+}
+
+} // namespace eddi
+
+namespace eddi {
+
+std::string BmhSaveDoc::name(NameKind k, size_t i) const {
+    auto v = split_names(save_.pools[k == NameKind::Referee ? 2 : 3]);
+    return i < v.size() ? em::iso646de_to_utf8(v[i].c_str()) : std::string();
+}
+
+bool BmhSaveDoc::set_name(NameKind k, size_t i, const std::string& utf8) {
+    std::string iso, why;
+    try {
+        iso = em::utf8_to_iso646de(utf8);
+    } catch (const std::exception&) {
+        return fail("Zeichen im Namen sind im Original nicht darstellbar");
+    }
+    bmh::Bytes& pool = save_.pools[k == NameKind::Referee ? 2 : 3];
+    bmh::Bytes next = pool;
+    if (!set_sequential_name(next, i, iso, why)) return fail(why);
+    if (next == pool) return true;
+    pool = std::move(next);
+    touch();
+    return true;
+}
+
+} // namespace eddi

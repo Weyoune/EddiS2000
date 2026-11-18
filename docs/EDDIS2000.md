@@ -241,6 +241,7 @@ von BM98 ist die von BMH, erweitert) und wurden hier an den Dateien geprüft. Be
 | Texte | `TEXT\TEXTD.BLK` | wie bei BMH (7-Byte-Kopf, 1382 Texte), aber mit der Zeichentabelle von Windows/DOS (ä = 0x84, ö = 0x94, ü = 0x81, ß = 0xE1, Ä = 0x8E, Ö = 0x99, Ü = 0x9A); alle anderen Codes ab 127 stehen als `\xNN`. Es gibt noch keine Hilfe zu den Texten (die Nummern der Hilfe gelten für BMH) |
 | Bilder | `GRAFIK\GFX.BIN` | 969 Bilder (die Tabelle hat Platz für 4000), jedes `Breite x Höhe x 2` Bytes RGB565 ohne Palette und ohne Packen; Zeichnen mit freier Farbwahl (Stift, Füllen, Pipette), PNG speichern und ersetzen |
 | Spielstand | `SAVE\SPIELn\game.97` | Spielstand V2.80 öffnen (Dialog, Startordner `SAVE`): Kasse, Kreditlimit, Tageszähler, Namen; siehe unten |
+| Töne | `SOUNDS\`, `KOMMENT\`, `CDSOUND\` | Die WAV-Dateien des Spiels (einfache RIFF/WAVE-Dateien): Liste mit Format und Dauer, Abspielen, als WAV speichern, durch eine andere PCM-WAV ersetzen. Die Sicherung `<Name>.wav.bak` entsteht beim ersten Ersetzen; es wird sofort geschrieben, nicht erst mit Strg+S |
 
 - Eine unveränderte `M3D.MAN` wird byte-identisch zurückgeschrieben (getestet mit `M3D.MAN` und `M3DE.MAN`). Neue Namen werden
   hinten an den Pool gehängt, die Verweise zeigen darauf. Alle anderen Tabellen bleiben, wie sie sind (auch die noch nicht

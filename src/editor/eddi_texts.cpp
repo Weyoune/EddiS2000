@@ -206,6 +206,7 @@ void texts_init(const TextsHost& host) {
     S.hints = !host.bm98;
     S.doc = std::make_unique<BmhTextDoc>(host.folder, host.bm98 ? TextCodec::Cp437 : TextCodec::Iso646De);
     S.ok = S.doc->load();
+    if (S.ok && !host.bm98) text_hint_layout(S.doc->count());
     // an English TEXTE.BLK next to the German file serves as comparison automatically
     if (S.ok && S.doc->file_name() != "TEXTE.BLK") {
         std::error_code ec;

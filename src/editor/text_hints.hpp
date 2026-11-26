@@ -18,6 +18,8 @@ struct TextHint {
 };
 
 size_t text_hint_count();
+// Tells the table how many texts the loaded file has: DIAMOND 3.7 (one text fewer than the older DIAMOND files) uses a shifted table.
+void text_hint_layout(size_t text_count);
 const TextHint& text_hint(size_t index);  // an index beyond the table gives empty strings
 
 std::string hint_group_key(size_t index);                 // first word of the name, e.g. "pairings"

@@ -54,10 +54,24 @@ const std::map<std::string, std::string>& titles() {
 
 } // namespace
 
-size_t text_hint_count() { return kCount; }
+// The table was made for the DIAMOND texts with the injury "Knorpelabsplitterung (Knie)" (text 719, 0 based). DIAMOND 3.7 has no such
+// text (one text fewer, so everything behind it moves up by one), hence the table index skips that entry for such a file.
+constexpr size_t kSkipAt = 719;
+bool g_skip = false;
+
+void text_hint_layout(size_t text_count) {
+    const bool skip = text_count + 1 == kCount;
+    if (skip != g_skip) {
+        g_skip = skip;
+        const_cast<std::vector<HintGroup>&>(hint_groups()).clear();   // rebuilt on the next use
+    }
+}
+
+size_t text_hint_count() { return g_skip ? kCount - 1 : kCount; }
 
 const TextHint& text_hint(size_t i) {
     static const TextHint none{"", "", ""};
+    if (g_skip && i >= kSkipAt) ++i;
     return i < kCount ? kHints[i] : none;
 }
 
@@ -98,7 +112,7 @@ const std::vector<HintGroup>& hint_groups() {
     static std::vector<HintGroup> g;
     if (!g.empty()) return g;
     std::map<std::string, size_t> at;
-    for (size_t i = 0; i < kCount; ++i) {
+    for (size_t i = 0; i < text_hint_count(); ++i) {
         std::string k = hint_group_key(i);
         if (k.empty()) k = "?";
         auto it = at.find(k);

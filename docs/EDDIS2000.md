@@ -460,3 +460,13 @@ Running Status und Längenangaben.
 - Änderungen gehen sofort in die Seite „Töne“ (Titelmusik, ganze Datei); Strg+S schreibt `BM2TITLE.CMF` (beim ersten Mal `.bak`).
 - Es gibt **keine Wiedergabe**: die Musik ist für den FM-Chip (OPL2) geschrieben und der Editor enthält keinen Nachbau. Zum Hören bitte im Spiel (DOSBox mit Sound-Blaster-Emulation) starten.
   Nicht geprüft: dass das Spiel eine geänderte Musik spielt; der Treiber des Spiels erwartet, dass die Spur mit dem Ende-Ereignis (FF 2F) endet, das der Editor nicht löschen lässt.
+
+## Diamond 3.7
+
+Der BMH-Teil ist gegen die Dateien von BMH 2026-27 DIAMOND-Edition 3.7 geprüft (alle Tests mit diesem Ordner grün):
+`M3D.MAN`, Savegames, `TEXTD.BLK`, Schriften, Bilder, Schreibtisch und die Wappen. Die Wappen liegen in `W\<n>.VGA`
+(je 8 Wappen, Nummer 0 bis 511); 3.7 hat 30 solcher Dateien (bis `52.VGA`), also deutlich mehr internationale
+Wappen als das Originalspiel, und der Editor liest und schreibt sie wie die übrigen.
+
+Ein Unterschied: `TEXTD.BLK` von 3.7 hat 1382 statt 1383 Texte (die Verletzung „Knorpelabsplitterung (Knie)“ fehlt, alles
+dahinter rückt um eins nach vorn). Die Hilfe zu den Texten (Name, Bereich) berücksichtigt das automatisch.

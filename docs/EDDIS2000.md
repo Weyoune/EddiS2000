@@ -480,3 +480,33 @@ nnT.ALL` (256 x 256, großes Bild), `WAPPEN\Wnn.ALL` (Streifen mit 64 Wappen zu 
 (Symbolblatt) und `WAPPEN\WAPPEN.IMG` (131 Wappen 56 x 56: Listen, Titelleiste, Statistikseite). Die letzte Datei war bis 0.1 im Editor nicht
 enthalten; sie steht jetzt unter „GRAFIK (Rohbilder)“ als „Wappen klein n“. Offen: welche Nummer in `WAPPEN.IMG` zu welchem Verein gehört (bei Dresden Nr. 3 als
 Vermutung aus der Reihenfolge der Bilder) und das große Vereinsbild der Zentrale (Wappen vor dem Spieler), dessen Datei noch nicht gefunden ist.
+
+### Wappen-Assistent (BM97/98)
+
+Auf der Seite „Bilder (ALL)“ öffnet der Knopf **Wappen-Assistent…** ein Fenster, das aus einem einzigen Logo alle Wappen-Versionen eines Vereins baut:
+
+1. **Logo laden**: PNG (mit Transparenz), SVG (gezeichnet mit Direct2D, Windows 10 ab 1703), JPEG, BMP, GIF, auch per Drag and Drop. Ein Bild ohne Transparenz wird
+   automatisch freigestellt (Hintergrundfarbe vom Rand, Flutfüllung mit Toleranz, weicher Rand). Danach von Hand nachbessern: **Zauberstab** (Klick entfernt die
+   zusammenhängende Fläche ähnlicher Farbe), **Radierer**, **Zurückholen**, Rückgängig (Strg+Z), Zurücksetzen. Entfernte Teile bleiben blass sichtbar.
+2. **Einstellungen mit Vorschau** (Drehung läuft live, Regler für ein bestimmtes Bild): Dicke der Platte (0 bis 14 Pixel, Original etwa 6), Perspektive,
+   Größe des Logos (Original 54 Pixel in 56 x 56), Randfarbe (Silber, Gold, Weiß, Anthrazit, eigene), Glanz, Abdunklung des Hintergrundwappens
+   (Original etwa 75 %), **Rückseite gespiegelt** (an: wie bei den meisten Originalen; aus: Rückseite wie die Vorderseite, so ist es bei Dresden).
+3. **Ins Spiel übernehmen**: wählt das Wappen (Nummer und Vereine) und schreibt alle Dateien, jede mit einmaliger `.bak`-Sicherung.
+
+Die Zuordnung ist am Spiel gemessen (alle 108 Drehstreifen, `WAPPEN.IMG` und `WAPICONS.ALL` mit den Originalen verglichen):
+
+| Datei | Inhalt |
+|---|---|
+| `WAPPEN\Wnn.ALL` | 3584 x 56: 64 Bilder zu 56 x 56, das drehende Wappen der Zentrale. Das Logo steckt in einer 54 x 54 Fläche und dreht sich als etwa 6 Pixel dicke Platte mit hellem Rand; Bild 16 ist die Kante, Bild 16 + k ist (meist) das gespiegelte Bild 16 - k, Bild 8 liegt links der Mitte. Hintergrund = Schlüsselfarbe der Datei (Wappen 15: 0x07C0) |
+| `WAPPEN\nnnT.ALL` | 256 x 256, das große Hintergrundwappen der Zentrale, im Original etwa 25 % dunkler als der Streifen |
+| `GRAFIK\WAPICONS.ALL` | Atlas 624 x 120 aus 24 x 24 Symbolen (26 je Zeile): Wappen nn steht in Zelle nn - 1 |
+| `WAPPEN\WAPPEN.IMG` | Bild nn = genau Bild 0 des Streifens Wnn (je zweimal: RGB555, dann RGB565) |
+| `wap_sup.bin`, `lomemwap.img` | **Zwischenspeicher, die das Spiel selbst anlegt** (Niedrigspeicher-Modus, `BM98.EXE` 0x497F8F und 0x49805A). Sie halten die alten Wappen fest: wer die Wappendateien ändert und diese Dateien nicht löscht, sieht an manchen Stellen weiter das Original. Der Assistent bietet an, sie zu löschen; das Spiel legt sie neu an |
+
+Das Wappen eines Vereins hat die Nummer `(Wappen-Wort in M3D.MAN ab Byte 78351) & 0x1FF` (nicht +1: Dresden hat das Wort 15 und sein Wappen ist `W15.ALL`); nur die Vereine 0 bis 89
+und 138 bis 167 haben ein eigenes Wappen, alle anderen zeigen die Landesflagge `FLAGnn.ALL`.
+
+Abgleich mit dem Original (`tools/bm98_crests.cpp`, `spin-test`): baut man jeden der 108 Streifen aus seinem eigenen ersten Bild nach, deckt sich die Silhouette über alle 64 Bilder zu etwa 86 %
+(Perspektive 100, Dicke 6). Die Farben und der Rand weichen im Einzelnen ab, das Original ist ein gerendertes 3D-Objekt. Die Kommandozeile kann auch ohne Fenster arbeiten:
+`bm98_crests build <logo> <blatt.png>` (Vorschaublatt), `apply <logo> <Spielordner> <Nr> [Dicke]`, `names <Spielordner>` (Nummer -> Vereine), `dump <datei.ALL> <aus.ppm>`.
+Test `bm98_crest` (Freistellen, Drehung, Schreiben, Nachbarwappen bleiben unverändert, Zwischenspeicher).

@@ -20,6 +20,7 @@
 #include "editor/bm98_font_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
+#include "editor/eddi_crest_wizard.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/ui_shell.hpp"
 #include "editor/wic_util.hpp"
@@ -43,7 +44,7 @@ enum {
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
     X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
-    Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER,
+    Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER, Y_CREST,
     Z_FILE = 4090, Z_LIST, Z_CANVAS, Z_COLOR, Z_EXPORT, Z_IMPORT, Z_RESET, Z_INFO, Z_SAMPLE,
     
 };
@@ -97,7 +98,7 @@ struct State {
     long x_sel = -1;
     // icon sheets page
     std::unique_ptr<Bm98AllDoc> all;
-    HWND y_folder{}, y_list{}, y_pic{}, y_export{}, y_import{}, y_reset{}, y_info{};
+    HWND y_folder{}, y_list{}, y_pic{}, y_export{}, y_import{}, y_reset{}, y_info{}, y_crest{};
     // fonts page
     std::unique_ptr<Bm98FontDoc> fnt;
     HWND z_file{}, z_list{}, z_canvas{}, z_color{}, z_export{}, z_import{}, z_reset{}, z_info{}, z_sample{};
@@ -640,6 +641,19 @@ void all_preview() {
     InvalidateRect(S.y_pic, nullptr, TRUE);
 }
 
+// the crest wizard builds the rotating crest and all other crest pictures from one logo and writes them into the game folder
+void all_rebuild();
+void crest_wizard() {
+    if (S.all && S.all->dirty()) {
+        MessageBoxW(G.main, L"Auf der Seite gibt es noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S) oder verwerfen, damit der Assistent nicht dagegen arbeitet.", L"Wappen-Assistent", MB_ICONINFORMATION);
+        return;
+    }
+    if (run_crest_wizard(G.main, S.folder)) {
+        S.all = std::make_unique<Bm98AllDoc>(S.folder);   // the files changed on disk
+        all_rebuild();
+    }
+}
+
 void all_rebuild() {
     S.y_sel = -1;
     if (S.all) S.all->load(size_t(std::max<LRESULT>(0, SendMessageW(S.y_folder, CB_GETCURSEL, 0, 0))));
@@ -863,7 +877,7 @@ void show_page(int page) {
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
     vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info}, page == 6);
-    vis({S.y_folder, S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info}, page == 7);
+    vis({S.y_folder, S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info, S.y_crest}, page == 7);
     vis({S.z_file, S.z_list, S.z_canvas, S.z_color, S.z_export, S.z_import, S.z_reset, S.z_info, S.z_sample}, page == 8);
 }
 
@@ -908,6 +922,7 @@ void layout() {
         MoveWindow(S.y_export, 274, top, 170, 26, TRUE);
         MoveWindow(S.y_import, 450, top, 170, 26, TRUE);
         MoveWindow(S.y_reset, 626, top, 130, 26, TRUE);
+        MoveWindow(S.y_crest, 762, top, 200, 26, TRUE);
         MoveWindow(S.y_info, 274, top + 32, W - 280, 20, TRUE);
         MoveWindow(S.y_pic, 274, top + 58, W - 280, std::max(100, ah - 58), TRUE);
     } else if (page == 6) {
@@ -1015,6 +1030,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id >= Z_EXPORT && id <= Z_RESET) fnt_command(id);
         else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
         else if (id >= Y_EXPORT && id <= Y_RESET) all_command(id);
+        else if (id == Y_CREST) crest_wizard();
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
         else if (id >= W_PLAY && id <= W_REPLACE) wav_command(id);
@@ -1348,6 +1364,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.y_export = make(L"BUTTON", L"Als PNG speichern…", BS_PUSHBUTTON | WS_TABSTOP, Y_EXPORT);
     S.y_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, Y_IMPORT);
     S.y_reset = make(L"BUTTON", L"Datei auf Original", BS_PUSHBUTTON | WS_TABSTOP, Y_RESET);
+    S.y_crest = make(L"BUTTON", L"Wappen-Assistent…", BS_PUSHBUTTON | WS_TABSTOP, Y_CREST);
     S.y_info = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, Y_INFO);
     S.all = std::make_unique<Bm98AllDoc>(folder);
     all_rebuild();

@@ -152,3 +152,10 @@ std::vector<size_t> Bm98DbDoc::players_of(int club) const {
 }
 
 } // namespace eddi
+
+namespace eddi {
+int Bm98DbDoc::crest_number(size_t club) const {
+    if (!(club < 90 || (club >= 138 && club < 168)) || club * 2 + 1 >= db_.club_ids.size()) return -1;
+    return int((db_.club_ids[2 * club] | (db_.club_ids[2 * club + 1] << 8)) & 0x1FF);
+}
+} // namespace eddi

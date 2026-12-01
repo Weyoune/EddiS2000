@@ -360,7 +360,7 @@ LRESULT CALLBACK wiz_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-bool run_crest_wizard(HWND parent, const fs::path& game) {
+bool run_crest_wizard(HWND parent, const fs::path& game, int preselect_number) {
     INITCOMMONCONTROLSEX icc{sizeof icc, ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
     Wiz wiz;
@@ -443,7 +443,12 @@ bool run_crest_wizard(HWND parent, const fs::path& game) {
         const std::wstring t = std::to_wstring(n) + L"  –  " + (it == names.end() ? L"(von keinem deutschen Verein benutzt)" : widen(it->second));
         SendMessageW(wiz.target, CB_ADDSTRING, 0, LPARAM(t.c_str()));
     }
-    SendMessageW(wiz.target, CB_SETCURSEL, 0, 0);
+    {
+        size_t sel = 0;
+        for (size_t i = 0; i < wiz.numbers.size(); ++i)
+            if (wiz.numbers[i] == preselect_number) sel = i;
+        SendMessageW(wiz.target, CB_SETCURSEL, WPARAM(sel), 0);
+    }
     make(L"STATIC", L"Geschrieben werden: WAPPEN\\Wnn.ALL (64 Drehbilder), WAPPEN\\nnnT.ALL, GRAFIK\\WAPICONS.ALL und WAPPEN\\WAPPEN.IMG. Danach das Spiel neu starten; alte Zwischenspeicher (wap_sup.bin, lomemwap.img) sollten gelöscht werden.", SS_LEFT, -1, 430, 560, 600, 40);
     make(L"BUTTON", L"Ins Spiel übernehmen", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY, 430, 612, 200, 30);
     make(L"BUTTON", L"Schließen", BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE, 640, 612, 110, 30);

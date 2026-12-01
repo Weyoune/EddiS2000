@@ -17,6 +17,8 @@
 #include "editor/bm98_gfx_doc.hpp"
 #include "editor/bm98_save_doc.hpp"
 #include "editor/bm98_all_doc.hpp"
+#include "formats/bm98_allf.hpp"
+#include "formats/binary.hpp"
 #include "editor/bm98_font_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
@@ -38,7 +40,7 @@ namespace {
 
 enum {
     IDC_TAB = 4000, IDC_STATUS,
-    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE,
+    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE, N_CREST, N_CRESTINFO, N_CRESTBTN,
     P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
@@ -68,7 +70,10 @@ struct State {
     std::unique_ptr<Bm98GfxDoc> gfx;
     bool db_ok = false, gfx_ok = false;
     // names page
-    HWND n_table{}, n_list{}, n_edit{}, n_apply{}, n_label{};
+    HWND n_table{}, n_list{}, n_edit{}, n_apply{}, n_label{}, n_crest{}, n_crestinfo{}, n_crestbtn{};
+    int crest_no = -1;   // crest number of the selected club (-1: none)
+    std::vector<uint8_t> crest_bgra;   // the crest of the selected club (BGRA, key colour = alpha 0)
+    int crest_w = 0, crest_h = 0;
     long n_sel = -1;      // selected row of the names list (row -> id through n_rows)
     HWND n_league{};
     std::vector<size_t> n_rows;
@@ -244,11 +249,83 @@ void sv_apply_name() {
 }
 
 // ---- names page ----------------------------------------------------------------------------------------------
+void show_club_crest();
+void layout();
+void crest_wizard(int preselect = -1);
 
 size_t names_pool() {
     static const size_t pools[] = {0, 2, 3, 4};
     int s = int(SendMessageW(S.n_table, CB_GETCURSEL, 0, 0));
     return pools[size_t(std::clamp(s, 0, 3))];
+}
+
+// ---- crest of the selected club -------------------------------------------------------------------------------
+// Clubs 0..89 and 138..167 have their own crest: file number = (crest word at M3D.MAN + 78351 + 2 * club) & 0x1FF (checked on the pictures);
+// the other clubs show a national flag, which is chosen elsewhere in the game. The 256 x 256 picture WAPPEN\nnnT.ALL is shown.
+LRESULT CALLBACK crest_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        if (!S.crest_bgra.empty()) {
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = S.crest_w;
+            bi.bmiHeader.biHeight = -S.crest_h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            SetStretchBltMode(dc, HALFTONE);
+            SetBrushOrgEx(dc, 0, 0, nullptr);
+            StretchDIBits(dc, 0, 0, rc.right, rc.bottom, 0, 0, S.crest_w, S.crest_h, S.crest_bgra.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void show_club_crest() {
+    S.crest_bgra.clear();
+    S.crest_no = -1;
+    std::wstring info;
+    if (S.db_ok && names_pool() == 0 && S.n_sel >= 0 && size_t(S.n_sel) < S.n_rows.size()) {
+        const size_t club = S.n_rows[size_t(S.n_sel)];
+        const int n = S.db->crest_number(club);
+        S.crest_no = n;
+        if (n < 0) {
+            info = L"Kein eigenes Wappen: dieser Verein zeigt im Spiel eine Landesflagge.";
+        } else {
+            char nm[40];
+            std::snprintf(nm, sizeof nm, "%03dT.ALL", n);
+            info = L"Wappen Nr. " + std::to_wstring(n) + L"\nWAPPEN\\" + widen(nm) + L" (großes Bild)\nWAPPEN\\W" + (n < 10 ? L"0" : L"") + std::to_wstring(n) + L".ALL (drehendes Wappen)\nÄndern: Seite \"Bilder (ALL)\" oder dort der Wappen-Assistent.";
+            try {
+                auto pic = bm98::decode_allf(em::read_file(S.folder / "WAPPEN" / nm));
+                if (pic.rgb565.present && pic.width > 0) {
+                    S.crest_w = pic.width, S.crest_h = pic.height;
+                    S.crest_bgra.assign(size_t(pic.width) * size_t(pic.height) * 4, 0);
+                    for (size_t i = 0; i < size_t(pic.width) * size_t(pic.height); ++i) {
+                        const unsigned v = pic.rgb565.pixels[2 * i] | (pic.rgb565.pixels[2 * i + 1] << 8);
+                        uint8_t* d = &S.crest_bgra[i * 4];
+                        const bool key = v == 0x07E0;
+                        const COLORREF bg = GetSysColor(COLOR_BTNFACE);
+                        d[0] = key ? GetBValue(bg) : uint8_t((v & 31) * 255 / 31);
+                        d[1] = key ? GetGValue(bg) : uint8_t((v >> 5 & 63) * 255 / 63);
+                        d[2] = key ? GetRValue(bg) : uint8_t((v >> 11 & 31) * 255 / 31);
+                        d[3] = 255;
+                    }
+                }
+            } catch (const std::exception&) {
+                info += L"\n(das Bild lässt sich nicht lesen)";
+            }
+        }
+    }
+    SetWindowTextW(S.n_crestinfo, info.c_str());
+    EnableWindow(S.n_crestbtn, S.crest_no >= 0);
+    InvalidateRect(S.n_crest, nullptr, TRUE);
 }
 
 void rebuild_names() {
@@ -269,6 +346,8 @@ void rebuild_names() {
     SetWindowTextW(S.n_edit, L"");
     EnableWindow(S.n_edit, false);
     EnableWindow(S.n_apply, false);
+    show_club_crest();
+    if (S.main) layout();   // the crest panel exists only for the club pool
 }
 
 void apply_name() {
@@ -344,7 +423,7 @@ void refresh_gfx() {
     bool sel = S.gfx_ok && S.g_sel >= 0;
     for (HWND h : {S.g_export, S.g_import, S.g_reset}) EnableWindow(h, sel);
     InvalidateRect(S.g_swatch, nullptr, TRUE);
-    std::wstring t = !S.gfx_ok ? L"GRAFIK\\GFX.BIN nicht verfügbar" : sel ? widen("Bild " + std::to_string(S.g_sel) + ": " + std::to_string(S.gfx->width(size_t(S.g_sel))) + " x " + std::to_string(S.gfx->height(size_t(S.g_sel))) + " Pixel, RGB565 (ohne Palette)" + (S.gfx->changed(size_t(S.g_sel)) ? ", geändert" : "")) : L"Links ein Bild wählen";
+    std::wstring t = !S.gfx_ok ? (S.bm97 ? L"BM97 hat keine GFX.BIN (die Bilder stehen auf der Seite \"Bilder (ALL)\")" : L"GRAFIK\\GFX.BIN nicht verfügbar") : sel ? widen("Bild " + std::to_string(S.g_sel) + ": " + std::to_string(S.gfx->width(size_t(S.g_sel))) + " x " + std::to_string(S.gfx->height(size_t(S.g_sel))) + " Pixel, RGB565 (ohne Palette)" + (S.gfx->changed(size_t(S.g_sel)) ? ", geändert" : "")) : L"Links ein Bild wählen";
     SetWindowTextW(S.g_info, t.c_str());
 }
 
@@ -643,14 +722,15 @@ void all_preview() {
 
 // the crest wizard builds the rotating crest and all other crest pictures from one logo and writes them into the game folder
 void all_rebuild();
-void crest_wizard() {
+void crest_wizard(int preselect) {   // preselect: crest number to replace (-1: none)
     if (S.all && S.all->dirty()) {
         MessageBoxW(G.main, L"Auf der Seite gibt es noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S) oder verwerfen, damit der Assistent nicht dagegen arbeitet.", L"Wappen-Assistent", MB_ICONINFORMATION);
         return;
     }
-    if (run_crest_wizard(G.main, S.folder)) {
+    if (run_crest_wizard(G.main, S.folder, preselect)) {
         S.all = std::make_unique<Bm98AllDoc>(S.folder);   // the files changed on disk
         all_rebuild();
+        show_club_crest();
     }
 }
 
@@ -871,6 +951,7 @@ void show_page(int page) {
         for (HWND h : v) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
     };
     vis({S.n_table, S.n_league, S.n_list, S.n_edit, S.n_apply, S.n_label}, page == 0);
+    vis({S.n_crest, S.n_crestinfo, S.n_crestbtn}, page == 0 && names_pool() == 0);
     vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
@@ -890,8 +971,12 @@ void layout() {
     if (page == 0) {
         MoveWindow(S.n_table, 4, top, 200, 200, TRUE);
         MoveWindow(S.n_league, 212, top, 260, 300, TRUE);
-        MoveWindow(S.n_list, 4, top + 30, W - 8, std::max(100, ah - 30 - 40), TRUE);
+        const int crest_h = names_pool() == 0 ? 140 : 0;   // below the club list: the crest of the selected club
+        MoveWindow(S.n_list, 4, top + 30, W - 8, std::max(100, ah - 30 - 40 - crest_h), TRUE);
         int y = top + ah - 34;
+        MoveWindow(S.n_crest, 8, y - crest_h + 4, 132, 132, TRUE);
+        MoveWindow(S.n_crestinfo, 150, y - crest_h + 8, std::max(100, W - 160), 74, TRUE);
+        MoveWindow(S.n_crestbtn, 150, y - crest_h + 92, 200, 28, TRUE);
         MoveWindow(S.n_label, 8, y + 3, 50, 18, TRUE);
         MoveWindow(S.n_edit, 60, y, 320, 22, TRUE);
         MoveWindow(S.n_apply, 392, y - 2, 110, 26, TRUE);
@@ -1030,7 +1115,8 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id >= Z_EXPORT && id <= Z_RESET) fnt_command(id);
         else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
         else if (id >= Y_EXPORT && id <= Y_RESET) all_command(id);
-        else if (id == Y_CREST) crest_wizard();
+        else if (id == Y_CREST) crest_wizard(-1);
+        else if (id == N_CRESTBTN) crest_wizard(S.crest_no);
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
         else if (id >= W_PLAY && id <= W_REPLACE) wav_command(id);
@@ -1140,6 +1226,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
                     SetWindowTextW(S.n_edit, widen(S.db->name(names_pool(), S.n_rows[size_t(S.n_sel)])).c_str());
                     EnableWindow(S.n_edit, true);
                     EnableWindow(S.n_apply, true);
+                    show_club_crest();
                 } else if (nm->hwndFrom == S.v_list && sv_loaded()) {
                     S.v_sel = lv->iItem;
                     size_t pool = size_t(std::max<LRESULT>(0, SendMessageW(S.v_pool, CB_GETCURSEL, 0, 0)));
@@ -1215,6 +1302,9 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     wc.lpfnWndProc = pic2_proc;
     wc.lpszClassName = L"EddiBm98Pic2";
     RegisterClassExW(&wc);
+    wc.lpfnWndProc = crest_proc;
+    wc.lpszClassName = L"EddiBm98Crest";
+    RegisterClassExW(&wc);
     wc.lpfnWndProc = pic_proc;
     wc.lpszClassName = L"EddiBm98Pic";
     RegisterClassExW(&wc);
@@ -1261,6 +1351,9 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     SendMessageW(S.n_league, CB_SETCURSEL, 0, 0);
     S.n_list = make_list(N_LIST, {{L"Nr", 60}, {L"Name", 500}});
     S.n_label = make(L"STATIC", L"Name", SS_LEFT, N_LABEL);
+    S.n_crest = make(L"EddiBm98Crest", L"", WS_BORDER, N_CREST);
+    S.n_crestinfo = make(L"STATIC", L"", SS_LEFT, N_CRESTINFO);
+    S.n_crestbtn = make(L"BUTTON", L"Wappen-Assistent…", BS_PUSHBUTTON | WS_TABSTOP, N_CRESTBTN);
     S.n_edit = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, N_EDIT);
     S.n_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, N_APPLY);
     // players

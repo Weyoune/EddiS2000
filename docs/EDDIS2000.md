@@ -510,3 +510,7 @@ Abgleich mit dem Original (`tools/bm98_crests.cpp`, `spin-test`): baut man jeden
 (Perspektive 100, Dicke 6). Die Farben und der Rand weichen im Einzelnen ab, das Original ist ein gerendertes 3D-Objekt. Die Kommandozeile kann auch ohne Fenster arbeiten:
 `bm98_crests build <logo> <blatt.png>` (Vorschaublatt), `apply <logo> <Spielordner> <Nr> [Dicke]`, `names <Spielordner>` (Nummer -> Vereine), `dump <datei.ALL> <aus.ppm>`.
 Test `bm98_crest` (Freistellen, Drehung, Schreiben, Nachbarwappen bleiben unverändert, Zwischenspeicher).
+
+Auf der Seite **Namen** (Vereine) zeigt der Editor unter der Liste das große Wappen des gewählten Vereins (`WAPPEN\nnnT.ALL`) mit Dateinamen; der Knopf **Wappen-Assistent…**
+daneben öffnet den Assistenten gleich mit diesem Wappen als Ziel. Vereine ohne eigenes Wappen (Auslandsvereine zeigen im Spiel eine Landesflagge) haben keine Anzeige.
+Bei BM97 gibt es die Datei `GRAFIK\GFX.BIN` nicht (nur BM98); die Seite „Bilder“ bleibt dort leer und weist darauf hin, die Bilder stehen auf der Seite „Bilder (ALL)“.

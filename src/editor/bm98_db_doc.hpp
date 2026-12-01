@@ -28,6 +28,9 @@ public:
     std::string name(size_t pool, size_t i) const;                 // UTF-8
     bool set_name(size_t pool, size_t i, const std::string& utf8);
 
+    // Crest of a club: the number n of WAPPEN\nnnT.ALL / Wnn.ALL (crest word & 0x1FF), or -1 for clubs that show a national flag (all except 0..89 and 138..167)
+    int crest_number(size_t club) const;
+
     // Players
     int position(size_t player) const;                              // 0 GK, 1 DEF, 2 MID, 3 FWD
     bool set_position(size_t player, int position);

@@ -23,6 +23,7 @@
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
 #include "editor/eddi_bm98_extra.hpp"
+#include "editor/eddi_portrait_wizard.hpp"
 #include "editor/eddi_crest_wizard.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/ui_shell.hpp"
@@ -46,7 +47,7 @@ enum {
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
-    X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO,
+    X_LIST = 4070, X_PIC, X_EXPORT, X_IMPORT, X_RESET, X_INFO, X_WIZARD,
     Y_LIST = 4080, Y_PIC, Y_EXPORT, Y_IMPORT, Y_RESET, Y_INFO, Y_FOLDER, Y_CREST,
     Z_FILE = 4090, Z_LIST, Z_CANVAS, Z_COLOR, Z_EXPORT, Z_IMPORT, Z_RESET, Z_INFO, Z_SAMPLE,
     
@@ -100,7 +101,7 @@ struct State {
     long w_sel = -1;
     // manager photos page
     std::unique_ptr<Bm98PcxDoc> pcx;
-    HWND x_list{}, x_pic{}, x_export{}, x_import{}, x_reset{}, x_info{};
+    HWND x_list{}, x_pic{}, x_export{}, x_import{}, x_reset{}, x_info{}, x_wiz{};
     long x_sel = -1;
     // icon sheets page
     std::unique_ptr<Bm98AllDoc> all;
@@ -258,6 +259,8 @@ void sv_apply_name() {
 void show_club_crest();
 void layout();
 void crest_wizard(int preselect = -1);
+void portrait_wizard();
+constexpr int kPortraitCmd = 9190;   // menu Bearbeiten: portrait wizard
 
 size_t names_pool() {
     static const size_t pools[] = {0, 2, 3, 4};
@@ -658,6 +661,14 @@ void pcx_preview() {
     InvalidateRect(S.x_pic, nullptr, TRUE);
 }
 
+void pcx_reload() {
+    S.pcx = std::make_unique<Bm98PcxDoc>(S.folder);
+    S.pcx->load();
+    ListView_SetItemCountEx(S.x_list, int(S.pcx->count()), 0);
+    InvalidateRect(S.x_list, nullptr, TRUE);
+    pcx_preview();
+}
+
 void pcx_command(int id) {
     if (!S.pcx || S.x_sel < 0 || size_t(S.x_sel) >= S.pcx->count()) return;
     size_t i = size_t(S.x_sel);
@@ -724,6 +735,26 @@ void all_preview() {
     EnableWindow(S.y_export, on);
     for (HWND hh : {S.y_import, S.y_reset}) EnableWindow(hh, edit);
     InvalidateRect(S.y_pic, nullptr, TRUE);
+}
+
+// the portrait wizard writes MANAGER\*.PCX; the page reads the files again afterwards
+void pcx_reload();
+void portrait_wizard() {
+    if (S.pcx && S.pcx->dirty()) {
+        MessageBoxW(S.main, L"Auf der Seite \"Manager-Fotos\" gibt es noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S), damit der Assistent nicht dagegen arbeitet.", L"Porträt-Assistent", MB_ICONINFORMATION);
+        return;
+    }
+    std::string why;
+    auto t = eddi::open_portraits(eddi::PortraitGame::BM98, S.folder, &why);
+    if (!t) {
+        MessageBoxW(S.main, widen("Die Manager-Bilder lassen sich nicht öffnen: " + why).c_str(), L"Porträt-Assistent", MB_ICONWARNING);
+        return;
+    }
+    const int pre = S.x_sel;
+    if (run_portrait_wizard(S.main, std::move(t), pre)) {
+        pcx_reload();
+        set_status("Manager-Porträt geschrieben");
+    }
 }
 
 // the crest wizard builds the rotating crest and all other crest pictures from one logo and writes them into the game folder
@@ -964,7 +995,7 @@ void show_page(int page) {
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
-    vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info}, page == 6);
+    vis({S.x_list, S.x_pic, S.x_export, S.x_import, S.x_reset, S.x_info, S.x_wiz}, page == 6);
     vis({S.y_folder, S.y_list, S.y_pic, S.y_export, S.y_import, S.y_reset, S.y_info, S.y_crest}, page == 7);
     vis({S.z_file, S.z_list, S.z_canvas, S.z_color, S.z_export, S.z_import, S.z_reset, S.z_info, S.z_sample}, page == 8);
 }
@@ -1024,6 +1055,7 @@ void layout() {
         MoveWindow(S.x_export, 214, top, 170, 26, TRUE);
         MoveWindow(S.x_import, 390, top, 170, 26, TRUE);
         MoveWindow(S.x_reset, 566, top, 110, 26, TRUE);
+        MoveWindow(S.x_wiz, 684, top, 180, 26, TRUE);
         MoveWindow(S.x_info, 214, top + 32, W - 220, 20, TRUE);
         MoveWindow(S.x_pic, 214, top + 58, 340, 360, TRUE);
     } else if (page == 5) {
@@ -1127,6 +1159,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
         else if (id >= Y_EXPORT && id <= Y_RESET) all_command(id);
         else if (id == Y_CREST) crest_wizard(-1);
+        else if (id == kPortraitCmd || id == X_WIZARD) portrait_wizard();
         else if (id == N_CRESTBTN) crest_wizard(S.crest_no);
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
@@ -1331,6 +1364,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     opt.title = L"EddiS2000";
     opt.game = is_bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98";
     opt.pages = {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften", L"Rekorde", L"Mauszeiger", L"Aufstellung"};
+    opt.menu_items.push_back({kPortraitCmd, L"Manager-&Porträt-Assistent…", 1});
     Hooks hk;
     hk.layout = [] { layout(); };
     hk.page_changed = [](int page) {
@@ -1466,6 +1500,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.x_export = make(L"BUTTON", L"Als PNG speichern…", BS_PUSHBUTTON | WS_TABSTOP, X_EXPORT);
     S.x_import = make(L"BUTTON", L"Aus PNG ersetzen…", BS_PUSHBUTTON | WS_TABSTOP, X_IMPORT);
     S.x_reset = make(L"BUTTON", L"Auf Original", BS_PUSHBUTTON | WS_TABSTOP, X_RESET);
+    S.x_wiz = make(L"BUTTON", L"Porträt-Assistent…", BS_PUSHBUTTON | WS_TABSTOP, X_WIZARD);
     S.x_info = make(L"STATIC", L"", SS_LEFT, X_INFO);
     S.pcx = std::make_unique<Bm98PcxDoc>(folder);
     S.pcx->load();

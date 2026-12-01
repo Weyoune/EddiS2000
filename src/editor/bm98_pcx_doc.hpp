@@ -32,6 +32,7 @@ public:
     const std::string& name(size_t i) const { return names_.at(i); }
     int width(size_t i) const { return imgs_.at(i).width; }
     int height(size_t i) const { return imgs_.at(i).height; }
+    const std::vector<uint8_t>& palette(size_t i) const { return imgs_.at(i).palette; }   // 768 bytes RGB
     bool changed(size_t i) const { return imgs_.at(i).pixels != orig_.at(i).pixels; }
     std::vector<uint8_t> export_bgra(size_t i) const;
     bool import_bgra(size_t i, const uint8_t* bgra, int w, int h);

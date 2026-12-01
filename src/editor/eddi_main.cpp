@@ -28,6 +28,8 @@
 #include "editor/eddi_crest.hpp"
 #include "editor/eddi_desktop.hpp"
 #include "editor/eddi_fonts.hpp"
+#include "editor/eddi_portrait_wizard.hpp"
+#include "editor/em_portrait_hook.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/ui_shell.hpp"
 
@@ -356,6 +358,9 @@ void reload_save_ui() {
     rebuild_players(g->pp[1]);
 }
 
+constexpr int kPortraitCmd = 9190;   // menu Bearbeiten: portrait wizard
+void portrait_wizard();
+bool em_portrait(HWND parent, const wchar_t* folder);
 bool confirm_discard();
 
 void open_save(const fs::path& path) {
@@ -713,6 +718,35 @@ bool confirm_discard() {
     return true;
 }
 
+// the portrait wizard writes KB\26.VGA; the picture pages read their files again afterwards
+void portrait_wizard() {
+    if (ui::assets_dirty()) {
+        MessageBoxW(g->main, L"Die Bilder haben noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S), damit der Assistent nicht dagegen arbeitet.", L"Porträt-Assistent", MB_ICONINFORMATION);
+        return;
+    }
+    std::string why;
+    auto t = eddi::open_portraits(eddi::PortraitGame::BMH, g->game.folder, &why);
+    if (!t) {
+        MessageBoxW(g->main, widen("Die Manager-Bilder lassen sich nicht öffnen: " + why).c_str(), L"Porträt-Assistent", MB_ICONWARNING);
+        return;
+    }
+    if (ui::run_portrait_wizard(g->main, std::move(t))) {
+        ui::assets_revert();
+        set_status("Manager-Porträt geschrieben (KB\\26.VGA)");
+    }
+}
+
+// Eishockey Manager: the window of the original em_editor code asks for the wizard through a hook
+bool em_portrait(HWND parent, const wchar_t* folder) {
+    std::string why;
+    auto t = eddi::open_portraits(eddi::PortraitGame::EM, folder, &why);
+    if (!t) {
+        MessageBoxW(parent, widen("Die Manager-Bilder lassen sich nicht öffnen: " + why).c_str(), L"Porträt-Assistent", MB_ICONWARNING);
+        return false;
+    }
+    return ui::run_portrait_wizard(parent, std::move(t));
+}
+
 void revert_all() {
     if (any_dirty() && MessageBoxW(g->main, L"Änderungen verwerfen?", L"EddiS2000", MB_YESNO) != IDYES) return;
     g->db->revert();
@@ -740,6 +774,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ui::crest_command(id, code)) return 0;
         if (ui::fonts_command(id, code)) return 0;
         if (ui::texts_command(id, code)) return 0;
+        if (id == kPortraitCmd) { portrait_wizard(); return 0; }
         if (id == IDM_OPENSAVE || id == IDC_SG_OPEN) choose_save();
         else if (id == IDC_APPLY_CLUB) apply_club();
         else if (id == IDC_SG_APPLY) apply_manager();
@@ -859,6 +894,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
     if (g->game.id == eddi::GameId::EishockeyManager) {
         // The EM pages are the original em_editor code, started in this process for the found folder.
         SetEnvironmentVariableW(L"OPENEM_DATA", g->game.folder.wstring().c_str());
+        em_ed::portrait_hook = em_portrait;
         return em_editor_main(inst, nullptr, nullptr, show_cmd);
     }
 
@@ -879,6 +915,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show_cmd) {
     opt.game = widen(g->game.name);
     for (auto& p : g->game.pages) opt.pages.push_back(widen(p.title));
     opt.menu_items.push_back({IDM_OPENSAVE, L"&Savegame öffnen…", 0});
+    opt.menu_items.push_back({kPortraitCmd, L"Manager-&Porträt-Assistent…", 1});
     opt.width = 1180;
     opt.height = 780;
     ui::Hooks hk;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #define NOMINMAX
 #include "editor/eddi_bmp.hpp"
+#include "editor/eddi_portrait_wizard.hpp"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -1296,9 +1297,35 @@ bool confirm_close() {
     return r != IDYES || save_all();
 }
 
+constexpr int kPortraitCmd = 9190;   // menu Bearbeiten: portrait wizard
+
+// the portrait wizard writes PIC\0.VGA; the picture list is read again afterwards
+void portrait_wizard() {
+    if (S.pic && S.pic->dirty()) {
+        MessageBoxW(S.main, L"Die Bilder haben noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S), damit der Assistent nicht dagegen arbeitet.", L"Porträt-Assistent", MB_ICONINFORMATION);
+        return;
+    }
+    std::string why;
+    auto t = eddi::open_portraits(eddi::PortraitGame::BMP, S.folder, &why);
+    if (!t) {
+        MessageBoxW(S.main, widen("Die Manager-Bilder lassen sich nicht öffnen: " + why).c_str(), L"Porträt-Assistent", MB_ICONWARNING);
+        return;
+    }
+    if (run_portrait_wizard(S.main, std::move(t))) {
+        S.pic = std::make_unique<BmpPicDoc>(S.folder);
+        S.pic->load();
+        ListView_SetItemCountEx(S.b_list, int(S.pic->count()), 0);
+        InvalidateRect(S.b_list, nullptr, TRUE);
+        bilder_preview();
+        InvalidateRect(S.b_view, nullptr, TRUE);
+        set_status("Manager-Porträt geschrieben (PIC\\0.VGA)");
+    }
+}
+
 // WM_COMMAND of the page controls (the common menu and toolbar commands are handled by the shell)
 bool on_command(WPARAM w) {
     const int id = LOWORD(w), code = HIWORD(w);
+    if (id == kPortraitCmd) { portrait_wizard(); return true; }
     {
         if (id == C_LEAGUE && code == CBN_SELCHANGE) clubs_rebuild();
         else if (id == C_APPLY) clubs_apply();
@@ -1526,6 +1553,7 @@ int bmp_run(HINSTANCE inst, const fs::path& folder, int show_cmd) {
     opt.title = L"EddiS2000";
     opt.game = L"Bundesliga Manager Professional";
     opt.pages = {L"Vereine", L"Spieler", L"Spielstand", L"Bilder", L"Wappen", L"Torszenen", L"Töne", L"Schriften", L"Spielstand-Werte", L"Musik"};
+    opt.menu_items.push_back({kPortraitCmd, L"Manager-&Porträt-Assistent…", 1});
     Hooks hk;
     hk.layout = [] { layout(); };
     hk.page_changed = [](int) { layout(); };

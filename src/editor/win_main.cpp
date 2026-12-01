@@ -59,6 +59,12 @@ using em::VocFit;
 using em::VocSound;
 using em::editor::TeamDoc;
 
+#include "editor/em_portrait_hook.hpp"
+
+namespace em_ed {
+bool (*portrait_hook)(HWND, const wchar_t*) = nullptr;
+}
+
 namespace {
 
 enum Cmd : UINT {
@@ -66,7 +72,7 @@ enum Cmd : UINT {
     ID_EDIT_UNDO = 110, ID_EDIT_REDO,
     ID_TOOL_PENCIL = 120, ID_TOOL_LINE, ID_TOOL_RECT, ID_TOOL_FILLRECT, ID_TOOL_FILL, ID_TOOL_PICKER, ID_TOOL_SELECT,
     ID_VIEW_GRID = 130, ID_VIEW_FIT, ID_VIEW_ZOOMIN, ID_VIEW_ZOOMOUT,
-    ID_HELP_ABOUT = 140, ID_TOOL_FONTS = 141, ID_HELP_DOCS = 142, ID_VIEW_NEXTTAB = 143, ID_VIEW_PREVTAB = 144,
+    ID_HELP_ABOUT = 140, ID_TOOL_FONTS = 141, ID_HELP_DOCS = 142, ID_VIEW_NEXTTAB = 143, ID_VIEW_PREVTAB = 144, ID_TOOL_PORTRAIT = 145,
     ID_EDIT_COPY = 150, ID_EDIT_CUT, ID_EDIT_PASTE, ID_EDIT_DELETE, ID_EDIT_SELECTALL, ID_EDIT_FLIPH, ID_EDIT_FLIPV, ID_EDIT_ROTATE,
     ID_FILE_EXPORTALL = 160, ID_FILE_IMPORTDIR, ID_FILE_MODPACK, ID_FILE_MODAPPLY, ID_FILE_RESTORE, ID_FILE_NEWSCENE,
     ID_VIEW_DEVIATION = 170, ID_VIEW_CHANGES,
@@ -3400,6 +3406,7 @@ void build_menu(HWND hwnd) {
     AppendMenuW(tool, MF_STRING, ID_TOOL_SELECT, L"&Auswahl\tM");
     AppendMenuW(tool, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(tool, MF_STRING, ID_TOOL_FONTS, L"S&chriften-Editor (EM.EXE)…");
+    if (em_ed::portrait_hook) AppendMenuW(tool, MF_STRING, ID_TOOL_PORTRAIT, L"Manager-&Porträt-Assistent…");
     AppendMenuW(view, MF_STRING, ID_VIEW_GRID, L"&Raster\tG");
     AppendMenuW(view, MF_STRING, ID_VIEW_FIT, L"Größe &anpassen");
     AppendMenuW(view, MF_STRING, ID_VIEW_ZOOMIN, L"&Vergrößern\t+");
@@ -3549,6 +3556,9 @@ void command(App& a, UINT id) {
         case ID_FILE_MODPACK: modpack_create(a); break;
         case ID_FILE_MODAPPLY: modpack_apply(a); break;
         case ID_FILE_RESTORE: restore_current(a); break;
+        case ID_TOOL_PORTRAIT:
+            if (em_ed::portrait_hook && em_ed::portrait_hook(a.main, a.data.c_str())) reload_all(a);
+            break;
         case ID_FILE_NEWSCENE: new_scene(a); break;
         case ID_VIEW_DEVIATION: a.view_deviation = !a.view_deviation; InvalidateRect(a.canvas, nullptr, FALSE); break;
         case ID_VIEW_CHANGES: a.view_changes = !a.view_changes; a.changes_rev = ~0u; InvalidateRect(a.canvas, nullptr, FALSE); break;

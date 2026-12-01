@@ -29,6 +29,8 @@ Alle Fenster haben denselben Rahmen (Menü, Werkzeugleiste, Seitenreiter, Status
 - Texte (`TEXTD.BLK`) mit Hilfe zu jedem Text; Bilder, Palette, Töne (WAV), Schriften
 - Football Limited (englisch): wie oben, ohne Savegame-Seiten
 
+**Manager-Porträts** lassen sich in allen Spielen mit dem **Porträt-Assistenten** durch eigene Fotos ersetzen (Ausschnitt, Spielfarben, Vorschau).
+
 **Bundesliga Manager 97/98**: Namen (Vereine, Schiedsrichter, Stadien), Spieler, Texte, Bilder (`GFX.BIN`), Vereinswappen und weitere Bildblätter (`*.ALL`),
 Spielstand `game.97` (mit **Vereinsrekorden** und Ewiger Tabelle), Töne, Manager-Fotos, Schriften, **Mauszeiger**, **Aufstellungsvorlagen** (Spielfeld mit der Maus), **Wappen-Assistent** (aus einem Logo das drehende 3D-Wappen bauen).
 

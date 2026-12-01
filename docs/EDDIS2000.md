@@ -533,3 +533,23 @@ Größe und Bildanzahl der Datei bleiben unverändert.
 als i32 sowie vier Attributbytes. Vorlage 1 enthält die acht klassischen Formationen (4-4-2, 4-3-3, 3-5-2, 5-3-2, 4-5-1, 3-4-3, 5-4-1, 4-2-4), Vorlage 2 eine zweite Positionsreihe (die achte ist leer).
 Die Seite zeigt ein Spielfeld, auf dem man die Spieler mit der Maus verschiebt, dazu die Zahlen. Die Bedeutung der vier Attribute und die Verwendung von Vorlage 2 sind nicht belegt (Rohwerte).
 Test `bm98_extra` (Vorlagen schreiben, Zeiger neu quantisieren ohne Verlust, Rekorde schreiben).
+
+## Manager-Porträt-Assistent (alle Spiele)
+
+Viele wollen die Manager-Bilder durch eigene ersetzen. Der Porträt-Assistent macht aus einem beliebigen Foto (PNG, JPEG, SVG, BMP, GIF, auch per Drag and Drop) ein Bild in den **Farben des Spiels**.
+Aufruf: Menü **Bearbeiten → Manager-Porträt-Assistent…** (Eishockey Manager: Menü **Werkzeuge**), bei BM97/98 zusätzlich der Knopf **Porträt-Assistent…** auf der Seite „Manager-Fotos“.
+
+1. **Foto öffnen**. Der Ausschnitt (weißer Rahmen im Seitenverhältnis des Zielbildes) lässt sich mit der Maus verschieben; Mausrad oder Regler „Ausschnitt“ ändern die Größe, „Spiegeln“ dreht das Bild um.
+2. **Helligkeit, Kontrast, Sättigung**, **Hintergrund…** (die Farbe hinter durchsichtigen Teilen des Fotos) und **Rasterung (Dithering)**.
+3. **Neu (Spielfarben)** zeigt genau das Ergebnis, daneben steht **Bisher**. Das Bild wird auf die Farben des Spiels verkleinert: bei BMP sind das nur 31 Farben, dort helfen Rasterung und mehr Kontrast.
+4. Unten das **Ziel** wählen (die Köpfe des Spiels als Bilderreihe) und **Ins Spiel übernehmen**. Von jeder Datei bleibt einmalig eine Sicherung (`.bak`).
+
+| Spiel | Datei | Bilder |
+|---|---|---|
+| BMP | `PIC\0.VGA` | 4 Köpfe zu 40 x 40 in einem Streifen 163 x 40 (Trennspalten bei x = 40, 81, 122), 31 Farben aus `PIC\1.PAL` |
+| Eishockey Manager | `KB\0.vga` | 12 Köpfe (3 Damen, 9 Herren) zu 40 x 40 auf einem Bogen 122 x 163, Spielpalette `KB\21.vga` |
+| BMH, Diamond, Football Limited | `KB\26.VGA` | 12 Köpfe zu 38 x 38 (6 je Reihe, 2 Reihen); rechts davon liegen Haken und Kreuz, die unverändert bleiben; Palette `M3PC.COL`. Welchen Kopf ein Manager hat, steht im Spielstand |
+| BM97/98 | `MANAGER\M01.PCX` … | 13 Bilder zu 104 x 112 mit eigener 256-Farben-Palette (das 13. ist der Computer) |
+
+Die Aufteilung der Bögen ist an den Originaldateien nachgemessen (Trennlinien und Größen). Test `portraits`: an den echten Dateien aller vier Spiele wird ein Bild ersetzt, geschrieben und neu gelesen; nur dieses Bild ändert sich,
+und jeder Bildpunkt des Ergebnisses ist eine Farbe der Spielpalette. **Nicht geprüft:** dass das Spiel die geänderten Bilder zeigt; bei Football Limited ist die Annahme, dass Datei und Aufbau wie bei BMH sind.

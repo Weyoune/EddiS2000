@@ -273,8 +273,29 @@ int main(int argc, char** argv) {
         for (const char* nm : {"HAND.IMG", "KARTEN.IMG", "SPKO0.IMG", "STADION.IMG", "ALPHA41.IMG"})
             if (fs::exists(fs::path(argv[1]) / "GRAFIK" / nm)) fs::copy_file(fs::path(argv[1]) / "GRAFIK" / nm, w / "GRAFIK" / nm);
         fs::copy_file(fs::path(argv[1]) / "SPBILDER" / "SPPIC.BIN", w / "SPBILDER" / "SPPIC.BIN");
+        const bool small_crests = fs::exists(fs::path(argv[1]) / "WAPPEN" / "WAPPEN.IMG");
+        if (small_crests) {
+            fs::create_directories(w / "WAPPEN");
+            fs::copy_file(fs::path(argv[1]) / "WAPPEN" / "WAPPEN.IMG", w / "WAPPEN" / "WAPPEN.IMG");
+        }
         eddi::Bm98AllDoc rd(w);
-        CHECK(rd.load(4) && rd.count() == 5 + 1 + 1 + 116);
+        CHECK(rd.load(4) && rd.count() == 5 + 1 + 1 + 116 + (small_crests ? 131 : 0));
+        if (small_crests) {  // small crest 46 (Dresden): the 565 copy is shown, the 555 copy before it is written as well
+            size_t sc = 0;
+            for (size_t i = 0; i < rd.count(); ++i)
+                if (rd.name(i) == "Wappen klein 3") sc = i;
+            auto wb = em::read_file(w / "WAPPEN" / "WAPPEN.IMG");
+            std::vector<uint8_t> red(8 * 8 * 4, 0);
+            for (size_t k = 0; k < red.size(); k += 4) red[k + 2] = 255, red[k + 3] = 255;
+            CHECK(rd.width(sc) == 56 && rd.import_bgra(sc, red.data(), 8, 8) && rd.save());
+            auto wa = em::read_file(w / "WAPPEN" / "WAPPEN.IMG");
+            CHECK(wa.size() == wb.size() && wa[3 * 12544 + 6272] == 0x00 && wa[3 * 12544 + 6273] == 0xF8 && wa[3 * 12544] == 0x00 && wa[3 * 12544 + 1] == 0x7C);
+            size_t outside = 0;
+            for (size_t i = 0; i < wb.size(); ++i)
+                if (wb[i] != wa[i]) outside += i < 3 * 12544 || i >= 4 * 12544;
+            CHECK(outside == 0);
+            CHECK(rd.load(4));
+        }
         size_t karten = 0;
         for (size_t i = 0; i < rd.count(); ++i)
             if (rd.name(i) == "KARTEN") karten = i;

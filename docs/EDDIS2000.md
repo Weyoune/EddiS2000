@@ -338,10 +338,11 @@ Die übrigen Bilddateien haben keinen Kopf und werden mit festen Größen gelese
 | `GRAFIK\KARTEN.IMG` | 1 Bild 114 x 23 (Karten), RGB565 und dahinter die RGB555-Fassung |
 | `GRAFIK\SPKO0.IMG` | 1 Bild 160 x 90 (ein Torwart-Foto), RGB565 und RGB555; im gefundenen Code wird der Dateiname nicht verwendet |
 | `GRAFIK\STADION.IMG` | 116 Bilder, eine Tabelle von Adressen am Anfang, je Bild Breite, Höhe, RGB565, RGB555 (das Stadion von oben, Rahmen, Tafeln) |
+| `WAPPEN\WAPPEN.IMG` | 131 kleine Wappen 56 x 56 (Listen, Namensleisten, Statistikseite), je Wappen zwei Bilder hintereinander: RGB555, dann RGB565; Farbe 0 = durchsichtig |
 | `SPBILDER\SPPIC.BIN` | 2600 Spielerporträts 40 x 46, RGB565, je 3680 Byte; das Spiel liest Bild Nr. (Spieler-Nr. modulo 2599) |
 | `GRAFIK\ALPHA41.IMG` | wie die anderen ALPHA-Dateien, aber ohne „IMAG“-Kopf: roh 5 Ebenen für 640 x 480 |
 
-Alle erscheinen auf der Seite „Bilder (ALL)“ unter „GRAFIK (Rohbilder)“ und „SPBILDER (Spielerbilder)“ (Anzeige, PNG speichern, aus PNG ersetzen).
+Alle erscheinen auf der Seite „Bilder (ALL)“ unter „GRAFIK (Rohbilder)“ (dort auch die kleinen Wappen „Wappen klein n“ aus `WAPPEN.IMG`) und „SPBILDER (Spielerbilder)“ (Anzeige, PNG speichern, aus PNG ersetzen).
 Beim Ersetzen wird in der Containerdatei nur der Bereich des Bildes geändert (getestet: bei SPPIC.BIN und STADION.IMG ändern sich nur Bytes des
 gewählten Bildes, die Dateigröße bleibt); die RGB555-Fassung wird mitgeführt. `SPPIC.BIN` ist 9,5 MB, die Sicherung `.bak` entsteht beim ersten Speichern.
 Offen bleiben: `ALPHA0.IMG` (kein Bild im Format Breite mal Höhe, das Spiel liest Kacheln zu 4096 Byte) und `ALPHA1.IMG`, `ALPHA50.IMG`, `ALPHA51.IMG` (Größen unbekannt, nur Anzeige geschätzt).
@@ -470,3 +471,12 @@ Wappen als das Originalspiel, und der Editor liest und schreibt sie wie die übr
 
 Ein Unterschied: `TEXTD.BLK` von 3.7 hat 1382 statt 1383 Texte (die Verletzung „Knorpelabsplitterung (Knie)“ fehlt, alles
 dahinter rückt um eins nach vorn). Die Hilfe zu den Texten (Name, Bereich) berücksichtigt das automatisch.
+
+### Ein Vereinswappen steckt in BM97/98 an vier Stellen
+
+Wer ein Wappen austauscht, muss alle vier ändern, sonst bleibt irgendwo das Original zu sehen:
+`WAPPEN
+nnT.ALL` (256 x 256, großes Bild), `WAPPEN\Wnn.ALL` (Streifen mit 64 Wappen zu 56 x 56, Schreibtisch oben rechts), `GRAFIK\WAPICONS.ALL`
+(Symbolblatt) und `WAPPEN\WAPPEN.IMG` (131 Wappen 56 x 56: Listen, Titelleiste, Statistikseite). Die letzte Datei war bis 0.1 im Editor nicht
+enthalten; sie steht jetzt unter „GRAFIK (Rohbilder)“ als „Wappen klein n“. Offen: welche Nummer in `WAPPEN.IMG` zu welchem Verein gehört (bei Dresden Nr. 3 als
+Vermutung aus der Reihenfolge der Bilder) und das große Vereinsbild der Zentrale (Wappen vor dem Spieler), dessen Datei noch nicht gefunden ist.

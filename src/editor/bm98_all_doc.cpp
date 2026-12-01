@@ -277,6 +277,7 @@ bool Bm98AllDoc::import_bgra(size_t i, const uint8_t* bgra, int w, int h) {
             for (int x = 0; x < f.w; ++x) {
                 const uint8_t* s = bgra + (size_t(y * h / f.h) * size_t(w) + size_t(x * w / f.w)) * 4;
                 unsigned v = (s[2] >> 3) << 11 | (s[1] >> 2) << 5 | (s[0] >> 3);
+                if (f.key0) v = s[3] < 128 ? 0 : (v ? v : 0x0001);  // transparent pixels are 0, an opaque one must not become 0
                 const size_t o = size_t(y) * size_t(f.w) + size_t(x);
                 d[f.off16 + o * 2] = uint8_t(v);
                 d[f.off16 + o * 2 + 1] = uint8_t(v >> 8);
@@ -331,6 +332,7 @@ bool Bm98AllDoc::import_bgra(size_t i, const uint8_t* bgra, int w, int h) {
 //   KARTEN.IMG  114 x 23, RGB565 at 0 and the RGB555 copy at 5244 (the two sub_40DC84 calls of the card drawing)
 //   SPKO0.IMG   160 x 90, RGB565 then RGB555 (a goalkeeper photo; no code using this file name was found)
 //   STADION.IMG table of u32 offsets (ends where the offset equals the file size, then junk), each entry u32 w, u32 h, RGB565, RGB555 (sub_4C5A37)
+//   WAPPEN\WAPPEN.IMG  131 small crests 56 x 56 (lists, name bars, statistics page), stored as pairs: RGB555 then RGB565 (12544 bytes per crest), 0 = transparent
 //   SPBILDER\SPPIC.BIN  2600 portraits 40 x 46 RGB565, 3680 bytes each (seek 3680 * (player % 2599))
 bool Bm98AllDoc::load_raw(size_t folder) {
     auto add_container = [&](const fs::path& p) -> int {
@@ -422,7 +424,14 @@ bool Bm98AllDoc::load_raw(size_t folder) {
                 add_item(c, "STADION " + std::to_string(i), int(w), int(h), off + 8, long(off + 8 + 2 * w * h));
             }
         }
-        status_ = std::to_string(files_.size()) + " Rohbilder (HAND, KARTEN, SPKO0, STADION)";
+        if (int c = add_container(root_ / "WAPPEN" / "WAPPEN.IMG"); c >= 0) {
+            const size_t n = containers_[size_t(c)].data.size() / 12544;
+            for (size_t i = 0; i < n; ++i) {
+                add_item(c, "Wappen klein " + std::to_string(i), 56, 56, i * 12544 + 6272, long(i * 12544));
+                if (!files_.empty() && files_.back().container == c) files_.back().key0 = true;
+            }
+        }
+        status_ = std::to_string(files_.size()) + " Rohbilder (HAND, KARTEN, SPKO0, STADION, WAPPEN.IMG)";
         return !files_.empty();
     } catch (const std::exception& e) {
         status_ = std::string("Rohbilder nicht lesbar: ") + e.what();

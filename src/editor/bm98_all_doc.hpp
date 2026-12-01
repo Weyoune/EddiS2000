@@ -49,6 +49,7 @@ private:
         bm98::Bytes original;  // the file as read, to write the changed file against
         // pictures stored raw inside a container file (HAND, KARTEN, SPKO0, STADION, SPPIC.BIN): RGB565 at off16, RGB555 copy at off15 (-1 = none)
         bool raw_item = false;
+        bool key0 = false;    // transparent = colour 0 (small crests of WAPPEN.IMG)
         bool eight = false;   // 8 bit levels (alpha masks) instead of RGB565
         int container = -1;
         size_t off16 = 0;

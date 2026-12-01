@@ -48,6 +48,14 @@ public:
     std::string name(size_t pool, size_t i) const;
     bool set_name(size_t pool, size_t i, const std::string& utf8);
 
+    // Club records (the optional last table of the state: 168 blocks of 78 bytes behind the marker at 181189, see OpenBM98 club-records.md)
+    static constexpr size_t kRecordSlots = 168, kRecordSize = 78;
+    bool has_club_records() const;
+    uint8_t club_record_byte(size_t slot, size_t off) const;
+    bool set_club_record_byte(size_t slot, size_t off, uint8_t v);
+    uint16_t club_record_word(size_t slot, size_t off) const;
+    bool set_club_record_word(size_t slot, size_t off, uint16_t v);
+
     // Raw access to the decoded state (for the hex view / tests)
     size_t state_size() const { return state_.size(); }
     uint8_t state_byte(size_t at) const { return at < state_.size() ? state_[at] : 0; }

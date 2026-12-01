@@ -181,6 +181,18 @@ std::vector<bm98::Rgba> Bm98CrestDoc::frames(int samples) const {
     return bm98::spin_frames(cutout(), p);
 }
 
+std::vector<bm98::Rgba> Bm98CrestDoc::spin_custom(int frames, int size, int samples) const {
+    bm98::SpinParams p = spin_params();
+    const double k = double(size) / 56.0;   // the settings are given for a 56 x 56 picture
+    p.frames = frames;
+    p.size = size;
+    p.samples = samples;
+    p.box = std::max(4.0, size - 2.0);
+    p.half_thickness *= k;
+    p.distance *= k;
+    return bm98::spin_frames(cutout(), p);
+}
+
 std::map<int, std::string> Bm98CrestDoc::club_names(const fs::path& game) {
     std::map<int, std::string> out;
     try {

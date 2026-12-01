@@ -22,6 +22,7 @@
 #include "editor/bm98_font_doc.hpp"
 #include "editor/bm98_pcx_doc.hpp"
 #include "editor/bm98_wav_doc.hpp"
+#include "editor/eddi_bm98_extra.hpp"
 #include "editor/eddi_crest_wizard.hpp"
 #include "editor/eddi_texts.hpp"
 #include "editor/ui_shell.hpp"
@@ -120,7 +121,7 @@ State S;
 
 void set_status(const std::string& s) { G.set_status(s); }
 
-bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || (S.all && S.all->dirty()) || (S.fnt && S.fnt->dirty()) || texts_dirty(); }
+bool any_dirty() { return (S.db_ok && S.db->dirty()) || (S.gfx_ok && S.gfx->dirty()) || (S.sv && S.sv->dirty()) || (S.pcx && S.pcx->dirty()) || (S.all && S.all->dirty()) || (S.fnt && S.fnt->dirty()) || texts_dirty() || extra_dirty(); }
 
 void update_title() { G.refresh(); }
 
@@ -184,6 +185,7 @@ void sv_rebuild_list() {
     sv_enable(sv_loaded());
 }
 
+void sv_load(const fs::path& path);
 void sv_open() {
     std::wstring init = (S.folder / "SAVE").wstring();
     wchar_t file[MAX_PATH] = L"game.97";
@@ -195,11 +197,15 @@ void sv_open() {
     o.lpstrInitialDir = init.c_str();
     o.Flags = OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
     if (!GetOpenFileNameW(&o)) return;
+    sv_load(fs::path(file));
+}
+
+void sv_load(const fs::path& path) {
     if (S.sv && S.sv->dirty()) {
         int r = MessageBoxW(S.main, L"Der geöffnete Spielstand hat ungespeicherte Änderungen. Verwerfen?", L"EddiS2000", MB_YESNO | MB_ICONQUESTION);
         if (r != IDYES) return;
     }
-    auto doc = std::make_unique<Bm98SaveDoc>(fs::path(file));
+    auto doc = std::make_unique<Bm98SaveDoc>(path);
     if (!doc->load()) {
         set_status(doc->status());
         MessageBoxW(S.main, widen(doc->status()).c_str(), L"EddiS2000", MB_OK | MB_ICONERROR);
@@ -954,6 +960,7 @@ void show_page(int page) {
     vis({S.n_crest, S.n_crestinfo, S.n_crestbtn}, page == 0 && names_pool() == 0);
     vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
+    extra_show(page);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
     vis({S.v_open, S.v_path, S.v_info, S.v_mgr, S.v_cash, S.v_limit, S.v_day, S.v_apply, S.v_pool, S.v_list, S.v_name, S.v_nameapply, S.v_l[0], S.v_l[1], S.v_l[2], S.v_l[3], S.v_l[4]}, page == 4);
     vis({S.w_folder, S.w_list, S.w_play, S.w_stop, S.w_export, S.w_replace, S.w_info}, page == 5);
@@ -991,6 +998,8 @@ void layout() {
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
+    } else if (page >= kExtraFirstPage && page <= kExtraLastPage) {
+        extra_layout(page, 4, top, W - 8, ah);
     } else if (page == 8) {
         MoveWindow(S.z_file, 4, top, 200, 200, TRUE);
         MoveWindow(S.z_list, 4, top + 28, 200, ah - 28, TRUE);
@@ -1074,6 +1083,7 @@ bool save_all() {
         msg += S.db->status() + "  ";
     }
     if (texts_dirty()) ok = texts_save(msg) && ok;
+    if (extra_dirty()) ok = extra_save(msg) && ok;
     if (S.sv && S.sv->dirty()) {
         ok = S.sv->save() && ok;
         msg += S.sv->status() + "  ";
@@ -1107,6 +1117,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         if (texts_command(id, code)) return 0;
+        if (extra_command(id, code)) return 0;
         if ((id == N_TABLE || id == N_LEAGUE) && code == CBN_SELCHANGE) rebuild_names();
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
@@ -1172,6 +1183,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
         { LRESULT res = 0; if (texts_notify(nm, l, res)) return res; }
+        { LRESULT res = 0; if (extra_notify(nm, l, res)) return res; }
         if (nm->code == LVN_GETDISPINFOW) {
             auto* di = reinterpret_cast<NMLVDISPINFOW*>(l);
             if (di->item.mask & LVIF_TEXT) {
@@ -1318,13 +1330,14 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     opt.window_class = L"EddiBm98Main";
     opt.title = L"EddiS2000";
     opt.game = is_bm97 ? L"Bundesliga Manager 97" : L"Bundesliga Manager 98";
-    opt.pages = {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften"};
+    opt.pages = {L"Namen", L"Spieler", L"Texte", L"Bilder", L"Spielstand", L"Töne", L"Manager-Fotos", L"Bilder (ALL)", L"Schriften", L"Rekorde", L"Mauszeiger", L"Aufstellung"};
     Hooks hk;
     hk.layout = [] { layout(); };
     hk.page_changed = [](int page) {
         if (page == 0) rebuild_names();
         if (page == 1) rebuild_players();
         if (page == 5) wav_rebuild();
+        if (page >= kExtraFirstPage && page <= kExtraLastPage) extra_page_changed(page);
     };
     hk.message = on_message;
     hk.dirty = [] { return any_dirty(); };
@@ -1381,6 +1394,17 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
         th.status = [](const std::string& s) { set_status(s); };
         th.changed = [] { update_title(); };
         texts_init(th);
+    }
+    {
+        ExtraHost xh;
+        xh.inst = inst;
+        xh.main = S.main;
+        xh.font = S.font;
+        xh.folder = folder;
+        xh.status = [](const std::string& s) { set_status(s); };
+        xh.changed = [] { update_title(); };
+        xh.save_doc = []() -> Bm98SaveDoc* { return sv_loaded() ? S.sv.get() : nullptr; };
+        extra_init(xh);
     }
     // pictures
     S.g_list = make_list(G_LIST, {{L"Nr", 70}, {L"Größe", 110}});
@@ -1481,6 +1505,10 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     rebuild_names();
     rebuild_players();
 
+    {   // test aid: EDDIS_SAVE opens a savegame at start (used for screenshots)
+        wchar_t sp[MAX_PATH * 2];
+        if (GetEnvironmentVariableW(L"EDDIS_SAVE", sp, MAX_PATH * 2)) sv_load(fs::path(sp));
+    }
     layout();
     update_title();
     set_status(S.db_ok ? S.db->status() : "M3D.MAN konnte nicht gelesen werden: " + S.db->status());

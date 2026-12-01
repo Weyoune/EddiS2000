@@ -30,7 +30,7 @@ Alle Fenster haben denselben Rahmen (Menü, Werkzeugleiste, Seitenreiter, Status
 - Football Limited (englisch): wie oben, ohne Savegame-Seiten
 
 **Bundesliga Manager 97/98**: Namen (Vereine, Schiedsrichter, Stadien), Spieler, Texte, Bilder (`GFX.BIN`), Vereinswappen und weitere Bildblätter (`*.ALL`),
-Spielstand `game.97`, Töne, Manager-Fotos, Schriften.
+Spielstand `game.97` (mit **Vereinsrekorden** und Ewiger Tabelle), Töne, Manager-Fotos, Schriften, **Mauszeiger**, **Aufstellungsvorlagen** (Spielfeld mit der Maus), **Wappen-Assistent** (aus einem Logo das drehende 3D-Wappen bauen).
 
 **Bundesliga Manager Professional**: Vereine und Spieler (`MANA.DAT`), Spielstand `.MAN` und Spielstand-Werte, Bilder und Wappen, **Torszenen** (abspielen und bearbeiten),
 Töne (`DIGI.VOC`), Titelmusik (Noten, Instrumente), Schriften.

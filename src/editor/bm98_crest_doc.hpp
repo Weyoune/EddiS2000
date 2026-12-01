@@ -49,6 +49,7 @@ public:
     // building -------------------------------------------------------------------------------------------------------------------------
     bm98::SpinParams spin_params() const;
     std::vector<bm98::Rgba> frames(int samples = 3) const;   // 64 frames of 56 x 56 (samples: anti-aliasing per pixel side; 2 is enough for a preview)
+    std::vector<bm98::Rgba> spin_custom(int frames, int size, int samples) const;   // one full turn in `frames` pictures of size x size (mouse pointer)
     bm98::Rgba crest256() const;                 // background crest 256 x 256 (dimmed)
     bm98::Rgba icon24() const;                   // 24 x 24 icon
 

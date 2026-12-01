@@ -87,17 +87,17 @@ std::vector<Rgba> spin_frames(const Rgba& logo_in, const SpinParams& p) {
     const int ss = std::max(1, p.samples);
     std::vector<Rgba> frames;
     for (int fi = 0; fi < p.frames; ++fi) {
-        Rgba out(56, 56);
-        const double th = -2 * 3.14159265358979323846 * fi / 64.0;
+        Rgba out(p.size, p.size);
+        const double th = -2 * 3.14159265358979323846 * fi / double(std::max(1, p.frames));
         const double c = std::cos(th), s = std::sin(th);
         const Rgba& logo = (c < 0 && !p.mirror_back) ? logo_flipped : logo_front;   // the original shows the back unmirrored
         const double ox = D * s, oz = -D * c;   // camera in object space (turned back by -th)
-        for (int py = 0; py < 56; ++py)
-            for (int pxl = 0; pxl < 56; ++pxl) {
+        for (int py = 0; py < p.size; ++py)
+            for (int pxl = 0; pxl < p.size; ++pxl) {
                 double R = 0, G = 0, B = 0, A = 0;
                 for (int sy = 0; sy < ss; ++sy)
                     for (int sx = 0; sx < ss; ++sx) {
-                        const double dx = (pxl + (sx + 0.5) / ss - 28.0) / f, dy = (py + (sy + 0.5) / ss - 28.0) / f;
+                        const double dx = (pxl + (sx + 0.5) / ss - p.size / 2.0) / f, dy = (py + (sy + 0.5) / ss - p.size / 2.0) / f;
                         const double ddx = dx * c - s, ddz = dx * s + c;  // ray direction in object space
                         if (std::fabs(ddz) < 1e-9) continue;
                         double t1 = (-h - oz) / ddz, t2 = (h - oz) / ddz;

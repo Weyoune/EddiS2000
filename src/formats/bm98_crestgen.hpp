@@ -38,7 +38,8 @@ struct SpinParams {
     double edge_r = 240, edge_g = 242, edge_b = 247;  // colour of the edge of the slab
     double gloss = 0;           // 0..1 strength of a glint that sweeps over the face while it turns
     bool mirror_back = true;    // true: the back side shows the logo mirrored (like a real coin; measured in most original strips); false: unmirrored
-    int frames = 64;
+    int frames = 64;            // pictures of one full turn
+    int size = 56;              // width and height of a picture (the pointer of the game uses 32)
     int samples = 3;            // samples per pixel side (anti-aliasing)
 };
 // frames x 56 x 56 pictures; pixels outside the slab have alpha 0 (the writer turns them into the key colour)

@@ -249,3 +249,31 @@ bool Bm98SaveDoc::set_state_byte(size_t at, uint8_t v) {
 }
 
 } // namespace eddi
+
+namespace eddi {
+
+bool Bm98SaveDoc::has_club_records() const { return state_.size() >= kStateBase + kOptional && rd32(kPresence) != 0; }
+
+uint8_t Bm98SaveDoc::club_record_byte(size_t slot, size_t off) const {
+    if (!has_club_records() || slot >= kRecordSlots || off >= kRecordSize) return 0;
+    return state_[kStateBase + slot * kRecordSize + off];
+}
+
+bool Bm98SaveDoc::set_club_record_byte(size_t slot, size_t off, uint8_t v) {
+    if (!has_club_records() || slot >= kRecordSlots || off >= kRecordSize) return fail("Rekordblock außerhalb des Bereichs");
+    uint8_t& b = state_[kStateBase + slot * kRecordSize + off];
+    if (b == v) return true;
+    b = v;
+    touch();
+    return true;
+}
+
+uint16_t Bm98SaveDoc::club_record_word(size_t slot, size_t off) const {
+    return uint16_t(club_record_byte(slot, off) | club_record_byte(slot, off + 1) << 8);
+}
+
+bool Bm98SaveDoc::set_club_record_word(size_t slot, size_t off, uint16_t v) {
+    return set_club_record_byte(slot, off, uint8_t(v)) && set_club_record_byte(slot, off + 1, uint8_t(v >> 8));
+}
+
+} // namespace eddi

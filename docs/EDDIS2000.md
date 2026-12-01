@@ -514,3 +514,22 @@ Test `bm98_crest` (Freistellen, Drehung, Schreiben, Nachbarwappen bleiben unver�
 Auf der Seite **Namen** (Vereine) zeigt der Editor unter der Liste das große Wappen des gewählten Vereins (`WAPPEN\nnnT.ALL`) mit Dateinamen; der Knopf **Wappen-Assistent…**
 daneben öffnet den Assistenten gleich mit diesem Wappen als Ziel. Vereine ohne eigenes Wappen (Auslandsvereine zeigen im Spiel eine Landesflagge) haben keine Anzeige.
 Bei BM97 gibt es die Datei `GRAFIK\GFX.BIN` nicht (nur BM98); die Seite „Bilder“ bleibt dort leer und weist darauf hin, die Bilder stehen auf der Seite „Bilder (ALL)“.
+
+### Rekorde, Mauszeiger, Aufstellung (BM97/98)
+
+**Rekorde** (Spielstand `game.97`): Im Spielstand führt das Spiel je Verein einen Block von 78 Byte (`club-records.md` in OpenBM98): sieben Serien in den Spalten gesamt / Heim / Auswärts
+(Siege, Niederlagen, Unentschieden, ohne Sieg, ohne Niederlage, ohne Gegentor, ohne Torerfolg), acht Rekorde als Nibblepaare (höchster Sieg und höchste Niederlage, meiste Tore und Gegentore, je als Heim-
+und als Gastverein), die sechs Zahlen der Ewigen Tabelle (Punkte, Tore, Gegentore, Siege, Unentschieden, Niederlagen) und der Tag jedes Rekordspiels. Die Seite „Rekorde“ zeigt links die 168 Vereine
+und rechts die 43 Felder; ein Feld wählen, unten den Wert ändern, „Übernehmen“. Gespeichert wird mit dem Spielstand (Prüfsumme wird neu berechnet). Hat ein Spielstand noch keine Rekordtabelle, sagt die Seite das
+(das Original legt sie erst an, wenn Spiele gebucht wurden). Der Gegner eines Rekords ist nur ein Namenswort und wird nicht bearbeitet.
+
+**Mauszeiger** (`PTR\STD.PTR`, `UHR.PTR`, `LOW.PTR`, `KRZ.PTR`): Das Spiel benutzt keine Windows-Zeiger, sondern zeichnet diese Bilder selbst. Format (aus `cursor.md`): sechs u32 (Breite eines
+Bildes, Höhe, Anzahl Bilder, Tempo in Takten zu 55 ms, Klickpunkt X und Y), die Bildpunkte als Palettenindizes (die Bilder liegen nebeneinander) und eine Palette aus 32 Einträgen (6 Bit). Schwarz ist
+durchsichtig. `UHR.PTR` ist der Wartezeiger, ein drehendes „BM98“-Logo aus 32 Bildern zu 32 x 32. Die Seite zeigt den Zeiger animiert (mit dem Klickpunkt als rotes Kreuz), ändert Klickpunkt und Tempo,
+speichert und ersetzt die Bilder als PNG (höchstens 31 Farben plus Schwarz, Median-Cut) und baut mit **Drehendes Logo bauen…** aus einem Logo (PNG oder SVG) einen neuen Wartezeiger mit 32 Drehbildern.
+Größe und Bildanzahl der Datei bleiben unverändert.
+
+**Aufstellung** (`DATEN\M3.DAT`, 2112 Byte): Vorlagen, die das Spiel in die vier Managerzustände kopiert. 2 Vorlagen mit je 8 Formationen und 11 Spielern; je Spieler X (0 bis 331 von der eigenen Torlinie) und Y (0 bis 178 quer)
+als i32 sowie vier Attributbytes. Vorlage 1 enthält die acht klassischen Formationen (4-4-2, 4-3-3, 3-5-2, 5-3-2, 4-5-1, 3-4-3, 5-4-1, 4-2-4), Vorlage 2 eine zweite Positionsreihe (die achte ist leer).
+Die Seite zeigt ein Spielfeld, auf dem man die Spieler mit der Maus verschiebt, dazu die Zahlen. Die Bedeutung der vier Attribute und die Verwendung von Vorlage 2 sind nicht belegt (Rohwerte).
+Test `bm98_extra` (Vorlagen schreiben, Zeiger neu quantisieren ohne Verlust, Rekorde schreiben).

@@ -30,6 +30,7 @@ public:
 
     // Crest of a club: the number n of WAPPEN\nnnT.ALL / Wnn.ALL (crest word & 0x1FF), or -1 for clubs that show a national flag (all except 0..89 and 138..167)
     int crest_number(size_t club) const;
+    bool set_crest_number(size_t club, int n);   // assign another crest to the club (written with M3D.MAN on save)
 
     // Players
     int position(size_t player) const;                              // 0 GK, 1 DEF, 2 MID, 3 FWD

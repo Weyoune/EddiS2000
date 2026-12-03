@@ -158,4 +158,17 @@ int Bm98DbDoc::crest_number(size_t club) const {
     if (!(club < 90 || (club >= 138 && club < 168)) || club * 2 + 1 >= db_.club_ids.size()) return -1;
     return int((db_.club_ids[2 * club] | (db_.club_ids[2 * club + 1] << 8)) & 0x1FF);
 }
+
+// Assigns crest number n to a club: only the low 9 bits of the crest word change, the upper bits (other flags of the word) stay as they are.
+bool Bm98DbDoc::set_crest_number(size_t club, int n) {
+    if (!(club < 90 || (club >= 138 && club < 168)) || club * 2 + 1 >= db_.club_ids.size()) return fail("Dieser Verein hat kein eigenes Wappen (er zeigt eine Landesflagge)");
+    if (n < 0 || n > 0x1FF) return fail("Wappennummer liegt zwischen 0 und 511");
+    const unsigned w = db_.club_ids[2 * club] | (db_.club_ids[2 * club + 1] << 8);
+    const unsigned nw = (w & ~0x1FFu) | unsigned(n);
+    if (nw == w) return true;
+    db_.club_ids[2 * club] = uint8_t(nw);
+    db_.club_ids[2 * club + 1] = uint8_t(nw >> 8);
+    touch();
+    return true;
+}
 } // namespace eddi

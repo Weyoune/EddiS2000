@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "editor/bm98_crest_doc.hpp"
+#include "editor/bm98_db_doc.hpp"
 #include "formats/bm98_allf.hpp"
 #include "formats/binary.hpp"
 
@@ -87,6 +88,25 @@ int main(int argc, char** argv) {
     // caches written by the game are found and removed
     { std::ofstream(w / "wap_sup.bin") << "x"; std::ofstream(w / "lomemwap.img") << "x"; }
     CHECK(eddi::Bm98CrestDoc::caches(w).size() == 2 && eddi::Bm98CrestDoc::remove_caches(w) == 2 && eddi::Bm98CrestDoc::caches(w).empty());
+    // a crest number without files (400): the wizard creates W400.ALL and 400T.ALL from the existing ones as format template
+    r = d.apply(w, 400);
+    CHECK(r.ok && fs::exists(w / "WAPPEN" / "W400.ALL") && fs::exists(w / "WAPPEN" / "400T.ALL"));
+    CHECK(eddi::Bm98CrestDoc::crest_numbers(w).size() == 3);
+
+    // assigning a crest number to a club is stored in M3D.MAN and survives save and reload; flag clubs refuse it
+    if (fs::exists(src / "DATEN" / "M3D.MAN")) {
+        fs::create_directories(w / "DATEN");
+        fs::copy_file(src / "DATEN" / "M3D.MAN", w / "DATEN" / "M3D.MAN");
+        eddi::Bm98DbDoc db(w);
+        CHECK(db.load());
+        const int old1 = db.crest_number(1), old0 = db.crest_number(0);
+        CHECK(old0 >= 0 && !db.set_crest_number(100, 5) && !db.set_crest_number(0, 512));
+        CHECK(db.set_crest_number(0, 400) && db.dirty() && db.crest_number(0) == 400 && db.crest_number(1) == old1);
+        CHECK(db.save());
+        eddi::Bm98DbDoc db2(w);
+        CHECK(db2.load() && db2.crest_number(0) == 400 && db2.crest_number(1) == old1 && db2.crest_number(100) == -1);
+        CHECK(eddi::Bm98CrestDoc::club_names(w).count(400) == 1);
+    }
     fs::remove_all(w);
     std::printf(failures ? "%d failures\n" : "bm98 crest tests ok\n", failures);
     return failures ? 1 : 0;

@@ -513,6 +513,10 @@ Test `bm98_crest` (Freistellen, Drehung, Schreiben, Nachbarwappen bleiben unver�
 
 Auf der Seite **Namen** (Vereine) zeigt der Editor unter der Liste das große Wappen des gewählten Vereins (`WAPPEN\nnnT.ALL`) mit Dateinamen; der Knopf **Wappen-Assistent…**
 daneben öffnet den Assistenten gleich mit diesem Wappen als Ziel. Vereine ohne eigenes Wappen (Auslandsvereine zeigen im Spiel eine Landesflagge) haben keine Anzeige.
+**Anderes Wappen zuweisen…** ändert, welche Wappennummer ein Verein verwendet (die unteren 9 Bit seines Wappenworts in `DATEN\M3D.MAN`; die übrigen Bits bleiben).
+Man wählt ein vorhandenes Wappen aus der Liste (mit den Vereinen, die es nutzen) oder tippt eine neue Nummer 0–511; gespeichert wird mit Strg+S. Hat die Nummer noch keine
+Bilder, bietet der Editor den Wappen-Assistenten an, der `Wnn.ALL` und `nnnT.ALL` dann neu anlegt (Dateiformat von einem vorhandenen Wappen übernommen). Zeigt ein
+Verein „kein Wappen“, weil für seine Nummer keine Dateien existieren, sagt der Editor das im Infotext. Nur Vereine 0..89 und 138..167 haben ein eigenes Wappen (Test `bm98_crest`).
 Bei BM97 gibt es die Datei `GRAFIK\GFX.BIN` nicht (nur BM98); die Seite „Bilder“ bleibt dort leer und weist darauf hin, die Bilder stehen auf der Seite „Bilder (ALL)“.
 
 ### Rekorde, Mauszeiger, Aufstellung (BM97/98)

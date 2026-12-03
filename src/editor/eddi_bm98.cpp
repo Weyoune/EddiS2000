@@ -42,7 +42,7 @@ namespace {
 
 enum {
     IDC_TAB = 4000, IDC_STATUS,
-    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE, N_CREST, N_CRESTINFO, N_CRESTBTN,
+    N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE, N_CREST, N_CRESTINFO, N_CRESTBTN, N_CRESTASSIGN,
     P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
@@ -72,7 +72,7 @@ struct State {
     std::unique_ptr<Bm98GfxDoc> gfx;
     bool db_ok = false, gfx_ok = false;
     // names page
-    HWND n_table{}, n_list{}, n_edit{}, n_apply{}, n_label{}, n_crest{}, n_crestinfo{}, n_crestbtn{};
+    HWND n_table{}, n_list{}, n_edit{}, n_apply{}, n_label{}, n_crest{}, n_crestinfo{}, n_crestbtn{}, n_crestassign{};
     int crest_no = -1;   // crest number of the selected club (-1: none)
     std::vector<uint8_t> crest_bgra;   // the crest of the selected club (BGRA, key colour = alpha 0)
     int crest_w = 0, crest_h = 0;
@@ -259,6 +259,7 @@ void sv_apply_name() {
 void show_club_crest();
 void layout();
 void crest_wizard(int preselect = -1);
+void assign_crest();
 void portrait_wizard();
 constexpr int kPortraitCmd = 9190;   // menu Bearbeiten: portrait wizard
 
@@ -311,6 +312,10 @@ void show_club_crest() {
             char nm[40];
             std::snprintf(nm, sizeof nm, "%03dT.ALL", n);
             info = L"Wappen Nr. " + std::to_wstring(n) + L"\nWAPPEN\\" + widen(nm) + L" (großes Bild)\nWAPPEN\\W" + (n < 10 ? L"0" : L"") + std::to_wstring(n) + L".ALL (drehendes Wappen)\nÄndern: Seite \"Bilder (ALL)\" oder dort der Wappen-Assistent.";
+            std::error_code ec;
+            std::string wn = "W" + std::string(n < 10 ? "0" : "") + std::to_string(n) + ".ALL";
+            if (!std::filesystem::exists(S.folder / "WAPPEN" / nm, ec) || !std::filesystem::exists(S.folder / "WAPPEN" / wn, ec))
+                info = L"Wappen Nr. " + std::to_wstring(n) + L": dafür gibt es keine Bilddateien im Ordner WAPPEN – der Verein zeigt im Spiel kein Wappen.\nLösung: \"Anderes Wappen zuweisen…\" (vorhandenes wählen) oder \"Wappen-Assistent…\" (neues bauen).";
             try {
                 auto pic = bm98::decode_allf(em::read_file(S.folder / "WAPPEN" / nm));
                 if (pic.rgb565.present && pic.width > 0) {
@@ -334,6 +339,7 @@ void show_club_crest() {
     }
     SetWindowTextW(S.n_crestinfo, info.c_str());
     EnableWindow(S.n_crestbtn, S.crest_no >= 0);
+    EnableWindow(S.n_crestassign, S.crest_no >= 0);
     InvalidateRect(S.n_crest, nullptr, TRUE);
 }
 
@@ -759,6 +765,31 @@ void portrait_wizard() {
 
 // the crest wizard builds the rotating crest and all other crest pictures from one logo and writes them into the game folder
 void all_rebuild();
+
+// Gives the selected club another crest number (stored in M3D.MAN with the next save). If the number has no pictures yet, the crest wizard opens for it.
+void assign_crest() {
+    if (!S.db_ok || names_pool() != 0 || S.n_sel < 0 || size_t(S.n_sel) >= S.n_rows.size()) return;
+    const size_t club = S.n_rows[size_t(S.n_sel)];
+    const int cur = S.db->crest_number(club);
+    if (cur < 0) return;
+    const int n = pick_crest_number(G.main, S.folder, S.db->name(0, club), cur);
+    if (n < 0) return;
+    if (!S.db->set_crest_number(club, n)) {
+        set_status(S.db->status());
+        return;
+    }
+    show_club_crest();
+    update_title();
+    set_status("Wappen Nr. " + std::to_string(n) + " zugewiesen (M3D.MAN noch nicht gespeichert: Strg+S)");
+    char nm[40], wn[40];
+    std::snprintf(nm, sizeof nm, "%03dT.ALL", n);
+    std::snprintf(wn, sizeof wn, "W%02d.ALL", n);
+    std::error_code ec;
+    if (!std::filesystem::exists(S.folder / "WAPPEN" / nm, ec) || !std::filesystem::exists(S.folder / "WAPPEN" / wn, ec)) {
+        if (MessageBoxW(G.main, L"Für diese Wappennummer gibt es noch keine Bilder. Jetzt im Wappen-Assistenten ein Logo dafür bauen?", L"Wappen zuweisen", MB_YESNO | MB_ICONQUESTION) == IDYES) crest_wizard(n);
+    }
+}
+
 void crest_wizard(int preselect) {   // preselect: crest number to replace (-1: none)
     if (S.all && S.all->dirty()) {
         MessageBoxW(G.main, L"Auf der Seite gibt es noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S) oder verwerfen, damit der Assistent nicht dagegen arbeitet.", L"Wappen-Assistent", MB_ICONINFORMATION);
@@ -988,7 +1019,7 @@ void show_page(int page) {
         for (HWND h : v) ShowWindow(h, on ? SW_SHOW : SW_HIDE);
     };
     vis({S.n_table, S.n_league, S.n_list, S.n_edit, S.n_apply, S.n_label}, page == 0);
-    vis({S.n_crest, S.n_crestinfo, S.n_crestbtn}, page == 0 && names_pool() == 0);
+    vis({S.n_crest, S.n_crestinfo, S.n_crestbtn, S.n_crestassign}, page == 0 && names_pool() == 0);
     vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
     extra_show(page);
@@ -1015,6 +1046,7 @@ void layout() {
         MoveWindow(S.n_crest, 8, y - crest_h + 4, 132, 132, TRUE);
         MoveWindow(S.n_crestinfo, 150, y - crest_h + 8, std::max(100, W - 160), 74, TRUE);
         MoveWindow(S.n_crestbtn, 150, y - crest_h + 92, 200, 28, TRUE);
+        MoveWindow(S.n_crestassign, 360, y - crest_h + 92, 200, 28, TRUE);
         MoveWindow(S.n_label, 8, y + 3, 50, 18, TRUE);
         MoveWindow(S.n_edit, 60, y, 320, 22, TRUE);
         MoveWindow(S.n_apply, 392, y - 2, 110, 26, TRUE);
@@ -1161,6 +1193,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == Y_CREST) crest_wizard(-1);
         else if (id == kPortraitCmd || id == X_WIZARD) portrait_wizard();
         else if (id == N_CRESTBTN) crest_wizard(S.crest_no);
+        else if (id == N_CRESTASSIGN) assign_crest();
         else if (id >= X_EXPORT && id <= X_RESET) pcx_command(id);
         else if (id == W_FOLDER && code == CBN_SELCHANGE) wav_rebuild();
         else if (id >= W_PLAY && id <= W_REPLACE) wav_command(id);
@@ -1401,6 +1434,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.n_crest = make(L"EddiBm98Crest", L"", WS_BORDER, N_CREST);
     S.n_crestinfo = make(L"STATIC", L"", SS_LEFT, N_CRESTINFO);
     S.n_crestbtn = make(L"BUTTON", L"Wappen-Assistent…", BS_PUSHBUTTON | WS_TABSTOP, N_CRESTBTN);
+    S.n_crestassign = make(L"BUTTON", L"Anderes Wappen zuweisen…", BS_PUSHBUTTON | WS_TABSTOP, N_CRESTASSIGN);
     S.n_edit = make(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, N_EDIT);
     S.n_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, N_APPLY);
     // players

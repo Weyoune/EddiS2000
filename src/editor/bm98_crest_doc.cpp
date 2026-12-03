@@ -310,8 +310,17 @@ Bm98CrestDoc::Result Bm98CrestDoc::apply(const fs::path& game, int n) const {
             char nm[32];
             std::snprintf(nm, sizeof nm, "%03dT.ALL", n);
             fs::path path = game / "WAPPEN" / nm;
-            if (fs::exists(path)) {
-                auto pic = bm98::decode_allf(em::read_file(path));
+            fs::path tmpl = path;
+            if (!fs::exists(tmpl)) {   // new crest number: take any existing background crest as template for the file format
+                std::error_code ec;
+                for (auto& e : fs::directory_iterator(game / "WAPPEN", ec)) {
+                    std::string fn = e.path().filename().string();
+                    std::transform(fn.begin(), fn.end(), fn.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+                    if (fn.size() == 8 && fn.compare(3, 5, "T.ALL") == 0 && std::isdigit(static_cast<unsigned char>(fn[0]))) { tmpl = e.path(); break; }
+                }
+            }
+            if (fs::exists(tmpl)) {
+                auto pic = bm98::decode_allf(em::read_file(tmpl));
                 if (pic.width == 256 && pic.height == 256 && pic.rgb565.present) {
                     const bm98::Rgba big = crest256();
                     const uint16_t k565 = 0x07E0, k555 = 0x03E0;

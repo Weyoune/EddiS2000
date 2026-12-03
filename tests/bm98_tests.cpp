@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
         fs::remove_all(w);
         fs::create_directories(w / "MANAGER");
         for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "MANAGER"))
-            if (e.is_regular_file()) fs::copy_file(e.path(), w / "MANAGER" / e.path().filename());
+            if (e.is_regular_file() && (e.path().extension() == ".PCX" || e.path().extension() == ".pcx")) fs::copy_file(e.path(), w / "MANAGER" / e.path().filename());
         size_t identical = 0, total = 0;
         for (auto& e : fs::directory_iterator(w / "MANAGER")) {
             auto raw = em::read_file(e.path());
@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
         fs::remove_all(w);
         fs::create_directories(w / "FONT");
         for (auto& e : fs::directory_iterator(fs::path(argv[1]) / "FONT"))
-            if (e.is_regular_file()) fs::copy_file(e.path(), w / "FONT" / e.path().filename());
+            if (e.is_regular_file() && (e.path().extension() == ".FNT" || e.path().extension() == ".fnt")) fs::copy_file(e.path(), w / "FONT" / e.path().filename());
         for (auto& e : fs::directory_iterator(w / "FONT")) {
             auto raw = em::read_file(e.path());
             CHECK(bm98::encode_font(bm98::decode_font(raw)) == raw);

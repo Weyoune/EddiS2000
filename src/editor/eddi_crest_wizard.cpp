@@ -8,6 +8,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -367,6 +368,11 @@ bool run_crest_wizard(HWND parent, const fs::path& game, int preselect_number) {
     W = &wiz;
     wiz.game = game;
     wiz.numbers = Bm98CrestDoc::crest_numbers(game);
+    // a crest number without any file yet (e.g. just assigned to a club that had no crest) is offered as target; the wizard then creates its files
+    if (preselect_number >= 0 && std::find(wiz.numbers.begin(), wiz.numbers.end(), preselect_number) == wiz.numbers.end()) {
+        wiz.numbers.push_back(preselect_number);
+        std::sort(wiz.numbers.begin(), wiz.numbers.end());
+    }
     WNDCLASSW wc{};
     wc.lpfnWndProc = wiz_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -480,6 +486,115 @@ bool run_crest_wizard(HWND parent, const fs::path& game, int preselect_number) {
     const bool wrote = wiz.wrote;
     W = nullptr;
     return wrote;
+}
+
+// ---- crest picker: choose the crest number of a club -----------------------------------------------------------------------------------
+namespace {
+
+struct Pick {
+    HWND hwnd{}, combo{}, edit{};
+    HFONT font{};
+    std::vector<int> numbers;
+    int result = -1;
+    bool done = false;
+};
+Pick* P = nullptr;
+enum { PK_COMBO = 7301, PK_EDIT, PK_OK, PK_CANCEL };
+
+LRESULT CALLBACK pick_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND:
+        if (LOWORD(wp) == PK_OK) {
+            wchar_t b[32] = {};
+            GetWindowTextW(P->edit, b, 31);
+            if (b[0]) {   // a typed number wins over the list
+                wchar_t* end = nullptr;
+                const long v = std::wcstol(b, &end, 10);
+                if (*end || v < 0 || v > 511) {
+                    MessageBoxW(h, L"Die Nummer muss eine ganze Zahl von 0 bis 511 sein.", L"Wappen zuweisen", MB_ICONINFORMATION);
+                    return 0;
+                }
+                P->result = int(v);
+            } else {
+                const LRESULT s = SendMessageW(P->combo, CB_GETCURSEL, 0, 0);
+                if (s < 0) return 0;
+                P->result = P->numbers[size_t(s)];
+            }
+            P->done = true;
+        } else if (LOWORD(wp) == PK_CANCEL) {
+            P->done = true;
+        }
+        return 0;
+    case WM_CLOSE: P->done = true; return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+} // namespace
+
+int pick_crest_number(HWND parent, const fs::path& game, const std::string& club_name, int current) {
+    Pick pk;
+    P = &pk;
+    pk.numbers = Bm98CrestDoc::crest_numbers(game);
+    const auto names = Bm98CrestDoc::club_names(game);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = pick_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    wc.lpszClassName = L"EddiCrestPick";
+    RegisterClassW(&wc);
+    int dpi = parent ? int(GetDpiForWindow(parent)) : 96;
+    if (dpi < 96) dpi = 96;
+    auto sc = [&](int v) { return MulDiv(v, dpi, 96); };
+    NONCLIENTMETRICSW ncm{sizeof ncm};
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
+    ncm.lfMessageFont.lfHeight = -MulDiv(9, dpi, 72);
+    pk.font = CreateFontIndirectW(&ncm.lfMessageFont);
+    RECT r{0, 0, sc(560), sc(190)};
+    AdjustWindowRect(&r, WS_CAPTION | WS_SYSMENU, FALSE);
+    pk.hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, L"EddiCrestPick", L"Wappen zuweisen", WS_CAPTION | WS_SYSMENU | WS_VISIBLE | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                              r.right - r.left, r.bottom - r.top, parent, nullptr, wc.hInstance, nullptr);
+    auto mk = [&](const wchar_t* cls, const std::wstring& text, DWORD style, int id, int x, int y, int w, int h) {
+        HWND c = CreateWindowExW(0, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style, sc(x), sc(y), sc(w), sc(h), pk.hwnd, HMENU(INT_PTR(id)), wc.hInstance, nullptr);
+        SendMessageW(c, WM_SETFONT, WPARAM(pk.font), TRUE);
+        return c;
+    };
+    mk(L"STATIC", L"Verein: " + widen(club_name) + L"\nWelches Wappen soll dieser Verein im Spiel zeigen?", SS_LEFT, -1, 12, 10, 536, 36);
+    pk.combo = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, PK_COMBO, 12, 52, 536, 300);
+    size_t sel = 0;
+    for (size_t i = 0; i < pk.numbers.size(); ++i) {
+        const int n = pk.numbers[i];
+        const auto it = names.find(n);
+        const std::wstring t = std::to_wstring(n) + L"  –  " + (it == names.end() ? L"(von keinem Verein benutzt)" : widen(it->second));
+        SendMessageW(pk.combo, CB_ADDSTRING, 0, LPARAM(t.c_str()));
+        if (n == current) sel = i;
+    }
+    SendMessageW(pk.combo, CB_SETCURSEL, WPARAM(sel), 0);
+    mk(L"STATIC", L"oder neue Wappennummer (0–511, danach im Wappen-Assistenten ein Logo dafür bauen):", SS_LEFT, -1, 12, 88, 536, 18);
+    pk.edit = mk(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, PK_EDIT, 12, 110, 90, 22);
+    mk(L"BUTTON", L"Zuweisen", BS_DEFPUSHBUTTON | WS_TABSTOP, PK_OK, 330, 146, 105, 28);
+    mk(L"BUTTON", L"Abbrechen", BS_PUSHBUTTON | WS_TABSTOP, PK_CANCEL, 443, 146, 105, 28);
+    if (parent) {
+        EnableWindow(parent, FALSE);
+        RECT pr, wr;
+        GetWindowRect(parent, &pr);
+        GetWindowRect(pk.hwnd, &wr);
+        SetWindowPos(pk.hwnd, nullptr, std::max<LONG>(0, pr.left + ((pr.right - pr.left) - (wr.right - wr.left)) / 2), std::max<LONG>(0, pr.top + 80), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
+    MSG msg;
+    while (!pk.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(pk.hwnd, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (parent) EnableWindow(parent, TRUE);
+    DestroyWindow(pk.hwnd);
+    if (parent) SetForegroundWindow(parent);
+    DeleteObject(pk.font);
+    P = nullptr;
+    return pk.result;
 }
 
 } // namespace eddi::ui

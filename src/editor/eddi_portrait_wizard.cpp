@@ -89,7 +89,7 @@ void sync_zoom_slider() {
 void rerender() {
     if (!W->has_photo) return;
     const PortraitSlot& s = cur();
-    W->result = render_portrait(W->img, s.w, s.h, W->params, W->target->palette(s.sheet));
+    W->result = render_portrait(W->img, s.w, s.h, W->params, W->target->palette(s.sheet), W->target->truecolor());
     repaint_all();
 }
 

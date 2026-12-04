@@ -43,7 +43,7 @@ namespace {
 enum {
     IDC_TAB = 4000, IDC_STATUS,
     N_TABLE = 4010, N_LIST, N_EDIT, N_APPLY, N_LABEL, N_LEAGUE, N_CREST, N_CRESTINFO, N_CRESTBTN, N_CRESTASSIGN,
-    P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2,
+    P_FILTER = 4020, P_LIST, P_NAME, P_POS, P_APPLY, P_LABEL1, P_LABEL2, P_PHOTO,
     G_LIST = 4030, G_CANVAS, G_ZOOM, G_PEN, G_FILL, G_PICK, G_COLOR, G_UNDO, G_REDO, G_EXPORT, G_IMPORT, G_RESET, G_INFO, G_SWATCH,
     V_OPEN = 4040, V_PATH, V_INFO, V_MGR, V_CASH, V_LIMIT, V_DAY, V_APPLY, V_POOL, V_LIST, V_NAME, V_NAMEAPPLY, V_L1, V_L2, V_L3, V_L4, V_L5,
     W_FOLDER = 4060, W_LIST, W_PLAY, W_STOP, W_EXPORT, W_REPLACE, W_INFO,
@@ -80,7 +80,7 @@ struct State {
     HWND n_league{};
     std::vector<size_t> n_rows;
     // players page
-    HWND p_filter{}, p_list{}, p_name{}, p_pos{}, p_apply{}, p_labels[2]{};
+    HWND p_filter{}, p_list{}, p_name{}, p_pos{}, p_apply{}, p_photo{}, p_labels[2]{};
     std::vector<size_t> p_shown;
     long p_sel = -1;
     // pictures page
@@ -261,6 +261,7 @@ void layout();
 void crest_wizard(int preselect = -1);
 void assign_crest();
 void portrait_wizard();
+void player_photo_wizard();
 constexpr int kPortraitCmd = 9190;   // menu Bearbeiten: portrait wizard
 
 size_t names_pool() {
@@ -387,12 +388,12 @@ void rebuild_players() {
     }
     ListView_SetItemCountEx(S.p_list, int(S.p_shown.size()), 0);
     InvalidateRect(S.p_list, nullptr, TRUE);
-    for (HWND h : {S.p_name, S.p_pos, S.p_apply}) EnableWindow(h, false);
+    for (HWND h : {S.p_name, S.p_pos, S.p_apply, S.p_photo}) EnableWindow(h, false);
 }
 
 void fill_player_edit() {
     bool ok = S.db_ok && S.p_sel >= 0 && size_t(S.p_sel) < S.p_shown.size();
-    for (HWND h : {S.p_name, S.p_pos, S.p_apply}) EnableWindow(h, ok);
+    for (HWND h : {S.p_name, S.p_pos, S.p_apply, S.p_photo}) EnableWindow(h, ok);
     if (!ok) return;
     size_t id = S.p_shown[size_t(S.p_sel)];
     SetWindowTextW(S.p_name, widen(S.db->name(1, id)).c_str());
@@ -763,6 +764,39 @@ void portrait_wizard() {
     }
 }
 
+// Player photos (40 x 46): the wizard opens with the squad of the selected player's club as slots (only the selected player if he has no club) and writes
+// SPBILDER\SPPIC.BIN (BM98) or SPBILDER\nnnn.PCX (BM97) immediately. The picture lists of "Bilder (ALL)" are loaded again afterwards.
+void all_rebuild();
+void player_photo_wizard() {
+    if (!S.db_ok || S.p_sel < 0 || size_t(S.p_sel) >= S.p_shown.size()) return;
+    if (S.all && S.all->dirty()) {
+        MessageBoxW(G.main, L"Auf der Seite \"Bilder (ALL)\" gibt es noch nicht gespeicherte Änderungen. Bitte erst speichern (Strg+S), damit der Assistent nicht dagegen arbeitet.", L"Spielerfoto", MB_ICONINFORMATION);
+        return;
+    }
+    const size_t sel = S.p_shown[size_t(S.p_sel)];
+    std::vector<size_t> ids;
+    const int club = S.db->club_of(sel);
+    if (club >= 0) ids = S.db->players_of(club);
+    if (std::find(ids.begin(), ids.end(), sel) == ids.end()) ids.push_back(sel);
+    std::vector<std::pair<size_t, std::string>> players;
+    int pre = 0;
+    for (size_t id : ids) {
+        if (id == sel) pre = int(players.size());
+        players.emplace_back(id, S.db->name(1, id));
+    }
+    std::string why;
+    auto t = eddi::open_player_photos(S.folder, players, &why);
+    if (!t) {
+        MessageBoxW(G.main, widen("Die Spielerfotos lassen sich nicht öffnen: " + why).c_str(), L"Spielerfoto", MB_ICONINFORMATION);
+        return;
+    }
+    if (run_portrait_wizard(G.main, std::move(t), pre)) {
+        S.all = std::make_unique<Bm98AllDoc>(S.folder);   // the files changed on disk
+        all_rebuild();
+        set_status("Spielerfoto geschrieben");
+    }
+}
+
 // the crest wizard builds the rotating crest and all other crest pictures from one logo and writes them into the game folder
 void all_rebuild();
 
@@ -1020,7 +1054,7 @@ void show_page(int page) {
     };
     vis({S.n_table, S.n_league, S.n_list, S.n_edit, S.n_apply, S.n_label}, page == 0);
     vis({S.n_crest, S.n_crestinfo, S.n_crestbtn, S.n_crestassign}, page == 0 && names_pool() == 0);
-    vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_labels[0], S.p_labels[1]}, page == 1);
+    vis({S.p_filter, S.p_list, S.p_name, S.p_pos, S.p_apply, S.p_photo, S.p_labels[0], S.p_labels[1]}, page == 1);
     texts_show(page == 2);
     extra_show(page);
     vis({S.g_list, S.g_canvas, S.g_zoom, S.g_pen, S.g_fill, S.g_pick, S.g_color, S.g_undo, S.g_redo, S.g_export, S.g_import, S.g_reset, S.g_info, S.g_swatch}, page == 3);
@@ -1059,6 +1093,7 @@ void layout() {
         MoveWindow(S.p_labels[1], 316, y + 3, 60, 18, TRUE);
         MoveWindow(S.p_pos, 380, y, 130, 200, TRUE);
         MoveWindow(S.p_apply, 524, y - 2, 110, 26, TRUE);
+        MoveWindow(S.p_photo, 644, y - 2, 170, 26, TRUE);
     } else if (page == 2) {
         texts_layout(4, top, W - 8, ah);
     } else if (page >= kExtraFirstPage && page <= kExtraLastPage) {
@@ -1186,6 +1221,7 @@ LRESULT wndproc_impl(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (id == N_APPLY) apply_name();
         else if (id == P_FILTER && code == CBN_SELCHANGE) rebuild_players();
         else if (id == P_APPLY) apply_player();
+        else if (id == P_PHOTO) player_photo_wizard();
         else if (id == Z_FILE && code == CBN_SELCHANGE) fnt_select_file();
         else if (id >= Z_EXPORT && id <= Z_RESET) fnt_command(id);
         else if (id == Y_FOLDER && code == CBN_SELCHANGE) { if (!all_folder_change()) SendMessageW(S.y_folder, CB_SETCURSEL, WPARAM(S.y_cur), 0); }
@@ -1451,6 +1487,7 @@ int bm98_run(HINSTANCE inst, const fs::path& folder, bool is_bm97, int show_cmd)
     S.p_pos = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, P_POS);
     for (auto s : kPos) SendMessageW(S.p_pos, CB_ADDSTRING, 0, LPARAM(s));
     S.p_apply = make(L"BUTTON", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, P_APPLY);
+    S.p_photo = make(L"BUTTON", L"Spielerfoto ändern…", BS_PUSHBUTTON | WS_TABSTOP, P_PHOTO);
     // texts
     {
         TextsHost th;

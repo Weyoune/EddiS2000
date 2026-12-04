@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <map>
 
 #include "core/safe_write.hpp"
@@ -213,7 +214,137 @@ private:
     std::vector<std::vector<uint32_t>> pals_;
 };
 
+// ---- BM97 / BM98: player photos 40 x 46 ------------------------------------------------------------------------------------------------
+// BM98: SPBILDER\SPPIC.BIN, RGB565, 3680 bytes per picture, picture = player number % 2599.
+// BM97: SPBILDER\nnnn.PCX, one 8 bit PCX per player (own 256 colour palette, standard PCX like the manager pictures).
+class PlayerPhotoTarget : public PortraitTarget {
+public:
+    PlayerPhotoTarget(const fs::path& dir, const std::vector<std::pair<size_t, std::string>>& players) {
+        const fs::path sp = find_ci(dir, "SPBILDER");
+        bin_path_ = find_ci(sp, "SPPIC.BIN");
+        std::error_code ec;
+        bin_ = fs::is_regular_file(bin_path_, ec);
+        if (bin_) {
+            data_ = em::read_file(bin_path_);
+            orig_ = data_;
+        }
+        for (const auto& pl : players) {
+            const size_t n = bin_ ? pl.first % 2599 : pl.first;
+            Entry e;
+            e.player = pl.first;
+            if (bin_) {
+                if ((n + 1) * 3680 > data_.size()) continue;
+                e.offset = n * 3680;
+            } else {
+                char nm[32];
+                std::snprintf(nm, sizeof nm, "%04zu.PCX", n);
+                e.path = find_ci(sp, nm);
+                if (!fs::is_regular_file(e.path, ec)) continue;
+                e.img = decode_pcx(em::read_file(e.path));
+                e.orig = e.img.pixels;
+                if (e.img.width != 40 || e.img.height != 46) continue;
+                for (size_t k = 0; k < 256; ++k) e.pal.push_back(uint32_t(e.img.palette[k * 3]) << 16 | uint32_t(e.img.palette[k * 3 + 1]) << 8 | e.img.palette[k * 3 + 2]);
+            }
+            slots_.push_back({pl.second + " (Nr. " + std::to_string(pl.first) + ")", int(entries_.size()), 0, 0, 40, 46});
+            entries_.push_back(std::move(e));
+        }
+        if (slots_.empty()) throw std::runtime_error(bin_ ? "In SPBILDER\\SPPIC.BIN gibt es keine Bilder dieser Spieler" : "Im Ordner SPBILDER gibt es keine Spielerbilder (nnnn.PCX)");
+        sentinel_.push_back(0);
+    }
+    std::string title() const override { return bin_ ? "Spielerfotos (BM98, SPPIC.BIN)" : "Spielerfotos (BM97, SPBILDER)"; }
+    const std::vector<PortraitSlot>& slots() const override { return slots_; }
+    bool truecolor() const override { return bin_; }
+    const std::vector<uint32_t>& palette(int id) const override { return bin_ ? sentinel_ : entries_.at(size_t(id)).pal; }
+    bm98::Rgba sheet(int id) const override {
+        const Entry& e = entries_.at(size_t(id));
+        bm98::Rgba out(40, 46);
+        for (int y = 0; y < 46; ++y)
+            for (int x = 0; x < 40; ++x) {
+                if (bin_) {
+                    const size_t o = e.offset + (size_t(y) * 40 + size_t(x)) * 2;
+                    const unsigned v = data_[o] | data_[o + 1] << 8;
+                    set_pixel(out, x, y, uint32_t(((v >> 11) * 255 / 31) << 16 | ((v >> 5 & 63) * 255 / 63) << 8 | ((v & 31) * 255 / 31)));
+                } else {
+                    set_pixel(out, x, y, e.pal[e.img.pixels[size_t(y) * 40 + size_t(x)]]);
+                }
+            }
+        return out;
+    }
+    bool put(size_t slot, const bm98::Rgba& tile) override {
+        if (slot >= entries_.size() || tile.w != 40 || tile.h != 46) return false;
+        Entry& e = entries_[slot];
+        std::map<uint32_t, uint8_t> idx;
+        if (!bin_)
+            for (size_t k = 256; k-- > 0;) idx[e.pal[k]] = uint8_t(k);   // the first index of a colour wins
+        for (int y = 0; y < 46; ++y)
+            for (int x = 0; x < 40; ++x) {
+                const uint32_t c = pack_rgb(tile.at(x, y));
+                if (bin_) {
+                    const unsigned r = (c >> 16 & 255), g = (c >> 8 & 255), b = (c & 255);
+                    const unsigned v = ((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255);
+                    const size_t o = e.offset + (size_t(y) * 40 + size_t(x)) * 2;
+                    data_[o] = uint8_t(v), data_[o + 1] = uint8_t(v >> 8);
+                } else {
+                    const auto it = idx.find(c);
+                    if (it == idx.end()) return false;
+                    e.img.pixels[size_t(y) * 40 + size_t(x)] = it->second;
+                }
+            }
+        return true;
+    }
+    bool dirty() const override {
+        if (bin_) return data_ != orig_;
+        for (const Entry& e : entries_)
+            if (e.img.pixels != e.orig) return true;
+        return false;
+    }
+    bool save(std::string& message) override {
+        if (!dirty()) return true;
+        if (bin_) {
+            safe_write(bin_path_, data_);
+            orig_ = data_;
+            message = "SPBILDER\\SPPIC.BIN gespeichert";
+            return true;
+        }
+        size_t n = 0;
+        for (Entry& e : entries_) {
+            if (e.img.pixels == e.orig) continue;
+            em::Bytes out = encode_pcx(e.img);
+            if (decode_pcx(out).pixels != e.img.pixels) throw WriteError("Kodierung stimmt nicht");
+            safe_write(e.path, out);
+            e.orig = e.img.pixels;
+            ++n;
+        }
+        message = std::to_string(n) + " Spielerbilder gespeichert";
+        return true;
+    }
+
+private:
+    struct Entry {
+        size_t player = 0, offset = 0;
+        fs::path path;
+        PcxImage img;
+        std::vector<uint8_t> orig;
+        std::vector<uint32_t> pal;
+    };
+    bool bin_ = false;
+    fs::path bin_path_;
+    em::Bytes data_, orig_;
+    std::vector<Entry> entries_;
+    std::vector<PortraitSlot> slots_;
+    std::vector<uint32_t> sentinel_;
+};
+
 } // namespace
+
+std::unique_ptr<PortraitTarget> open_player_photos(const fs::path& folder, const std::vector<std::pair<size_t, std::string>>& players, std::string* why) {
+    try {
+        return std::make_unique<PlayerPhotoTarget>(folder, players);
+    } catch (const std::exception& e) {
+        if (why) *why = e.what();
+    }
+    return nullptr;
+}
 
 bm98::Rgba PortraitTarget::tile(size_t slot) const {
     const PortraitSlot& s = slots().at(slot);
@@ -252,9 +383,9 @@ PortraitParams default_crop(const bm98::Rgba& photo, int tw, int th) {
     return p;
 }
 
-bm98::Rgba render_portrait(const bm98::Rgba& photo, int tw, int th, const PortraitParams& p, const std::vector<uint32_t>& palette) {
+bm98::Rgba render_portrait(const bm98::Rgba& photo, int tw, int th, const PortraitParams& p, const std::vector<uint32_t>& palette, bool rgb565) {
     bm98::Rgba out(tw, th);
-    if (photo.w <= 0 || photo.h <= 0 || palette.empty()) return out;
+    if (photo.w <= 0 || photo.h <= 0 || (palette.empty() && !rgb565)) return out;
     const double bw = std::max(2.0, p.width), bh = bw * th / tw;
     const double x0 = p.cx - bw / 2, y0 = p.cy - bh / 2;
     const double step = bw / tw;
@@ -288,6 +419,11 @@ bm98::Rgba render_portrait(const bm98::Rgba& photo, int tw, int th, const Portra
             d[0] = float(std::clamp(r, 0.0, 255.0)), d[1] = float(std::clamp(g, 0.0, 255.0)), d[2] = float(std::clamp(b, 0.0, 255.0));
         }
     // reduce to the palette (nearest colour, optional error diffusion)
+    // truecolor games: the "palette" is the 5-6-5 grid; the colour is snapped to it (every channel to its bit depth, expanded like the game does)
+    auto snap565 = [](float r, float g, float b) {
+        const unsigned r5 = unsigned(std::lround(r * 31 / 255.0f)), g6 = unsigned(std::lround(g * 63 / 255.0f)), b5 = unsigned(std::lround(b * 31 / 255.0f));
+        return uint32_t((r5 * 255 / 31) << 16 | (g6 * 255 / 63) << 8 | (b5 * 255 / 31));
+    };
     auto nearest = [&](float r, float g, float b) {
         size_t best = 0;
         double bd = 1e18;
@@ -301,7 +437,7 @@ bm98::Rgba render_portrait(const bm98::Rgba& photo, int tw, int th, const Portra
     for (int y = 0; y < th; ++y)
         for (int x = 0; x < tw; ++x) {
             float* d = &rgb[(size_t(y) * size_t(tw) + size_t(x)) * 3];
-            const uint32_t c = palette[nearest(d[0], d[1], d[2])];
+            const uint32_t c = rgb565 ? snap565(d[0], d[1], d[2]) : palette[nearest(d[0], d[1], d[2])];
             set_pixel(out, x, y, c);
             if (!p.dither) continue;
             const float er = d[0] - float((c >> 16) & 255), eg = d[1] - float((c >> 8) & 255), eb = d[2] - float(c & 255);

@@ -97,9 +97,47 @@ static void test_game(const char* name, eddi::PortraitGame game, const fs::path&
     fs::remove_all(w);
 }
 
+// player photos 40 x 46: BM98 (SPPIC.BIN, RGB565) or BM97 (one PCX per player); players 0, 1, 2 -> slots; slot 1 is replaced
+static void test_players(const char* name, const fs::path& src, bool bin) {
+    if (src.empty() || !fs::exists(src / "SPBILDER")) {
+        std::printf("   %s player photos skipped\n", name);
+        return;
+    }
+    fs::path w = fs::temp_directory_path() / (std::string("eddi_players_") + name);
+    fs::remove_all(w);
+    fs::create_directories(w / "SPBILDER");
+    if (bin) fs::copy_file(src / "SPBILDER" / "SPPIC.BIN", w / "SPBILDER" / "SPPIC.BIN");
+    else for (const char* n : {"0000.PCX", "0001.PCX", "0002.PCX"}) fs::copy_file(src / "SPBILDER" / n, w / "SPBILDER" / n);
+    const std::vector<std::pair<size_t, std::string>> pl = {{0, "A"}, {1, "B"}, {2, "C"}};
+    std::string why;
+    auto t = eddi::open_player_photos(w, pl, &why);
+    CHECK(t != nullptr);
+    if (!t) { std::printf("   %s: %s\n", name, why.c_str()); return; }
+    CHECK(t->slots().size() == 3 && t->slots()[0].w == 40 && t->slots()[0].h == 46 && t->truecolor() == bin && !t->dirty());
+    std::vector<bm98::Rgba> before;
+    for (size_t i = 0; i < 3; ++i) before.push_back(t->tile(i));
+    const auto ph = photo();
+    const eddi::PortraitParams p = eddi::default_crop(ph, 40, 46);
+    const auto tile = eddi::render_portrait(ph, 40, 46, p, t->palette(t->slots()[1].sheet), t->truecolor());
+    CHECK(t->put(1, tile) && t->dirty());
+    std::string msg;
+    CHECK(t->save(msg) && !t->dirty());
+    auto u = eddi::open_player_photos(w, pl, &why);
+    CHECK(u != nullptr);
+    if (u) {
+        CHECK(u->tile(1).px == tile.px);                               // exactly what was rendered (the tile consists of representable colours)
+        CHECK(u->tile(0).px == before[0].px && u->tile(2).px == before[2].px && u->tile(1).px != before[1].px);
+    }
+    CHECK(fs::exists(w / "SPBILDER" / (bin ? "SPPIC.BIN.bak" : "0001.PCX.bak")));
+    std::printf("   %s player photos: written and read back\n", name);
+    fs::remove_all(w);
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     auto arg = [&](int i) { return argc > i ? fs::path(argv[i]) : fs::path(); };
+    test_players("BM98", arg(4), true);
+    test_players("BM97", arg(5), false);
     test_game("BMP", eddi::PortraitGame::BMP, arg(1), "PIC", {"0.VGA"}, 4, 40, 40);
     test_game("EM", eddi::PortraitGame::EM, arg(2), "KB", {"0.vga"}, 12, 40, 40);
     test_game("BMH", eddi::PortraitGame::BMH, arg(3), "KB", {"26.VGA"}, 12, 38, 38);

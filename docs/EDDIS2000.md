@@ -342,6 +342,13 @@ Die übrigen Bilddateien haben keinen Kopf und werden mit festen Größen gelese
 | `SPBILDER\SPPIC.BIN` | 2600 Spielerporträts 40 x 46, RGB565, je 3680 Byte; das Spiel liest Bild Nr. (Spieler-Nr. modulo 2599) |
 | `GRAFIK\ALPHA41.IMG` | wie die anderen ALPHA-Dateien, aber ohne „IMAG“-Kopf: roh 5 Ebenen für 640 x 480 |
 
+**Spielerfoto-Assistent (BM97/98):** Auf der Seite „Spieler“ öffnet **Spielerfoto ändern…** den Porträt-Assistenten (Foto laden, Ausschnitt, Helligkeit/Kontrast/Sättigung,
+Vorschau „Neu“ gegen „Bisher“) mit dem Kader des Vereins des gewählten Spielers; der gewählte Spieler ist vorausgewählt. BM98 schreibt das Bild als RGB565 in `SPBILDER\SPPIC.BIN`,
+BM97 in die PCX `SPBILDER\nnnn.PCX` des Spielers (8 Bit, eigene Palette der Datei, Farben werden darauf abgebildet). Das Spiel wählt das Foto so (BM97.EXE `sub_AADF5`, bestätigt
+durch die Dokumentation von OpenBM98): Spielernummer der `M3D.MAN` (= Nummer in der Spielerliste, 12 Bit des Kaderworts) modulo 2599; Kahn ist Nr. 180, sein Foto also `0180.PCX`
+bzw. Bild 180 in `SPPIC.BIN`. Die mitgelieferten Fotos sind einheitlich aufgenommene Köpfe (gleiches Trikot, gleicher Hintergrund); ob ein Foto dem echten Spieler ähnelt,
+legt allein die Datei fest. Test `portraits` (BM98 und BM97: ersetzen, schreiben, neu lesen, andere Fotos unverändert, Sicherung).
+
 Alle erscheinen auf der Seite „Bilder (ALL)“ unter „GRAFIK (Rohbilder)“ (dort auch die kleinen Wappen „Wappen klein n“ aus `WAPPEN.IMG`) und „SPBILDER (Spielerbilder)“ (Anzeige, PNG speichern, aus PNG ersetzen).
 Beim Ersetzen wird in der Containerdatei nur der Bereich des Bildes geändert (getestet: bei SPPIC.BIN und STADION.IMG ändern sich nur Bytes des
 gewählten Bildes, die Dateigröße bleibt); die RGB555-Fassung wird mitgeführt. `SPPIC.BIN` ist 9,5 MB, die Sicherung `.bak` entsteht beim ersten Speichern.
